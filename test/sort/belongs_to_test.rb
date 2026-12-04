@@ -67,13 +67,29 @@ class BelongsToSortTest < ActiveSupport::TestCase
     end
   end
 
-  # Chaining .distinct after a relation sort is not supported: the sort
-  # column lives only in the ORDER BY, and for SELECT DISTINCT Postgres
-  # requires ORDER BY expressions to appear in the select list. Better to
-  # fail loudly than silently deduplicate over the wrong tuple.
-  test '::sort(:belongs_to_relationship => {:column => :desc}).distinct raises' do
+  # The sort column lives only in the ORDER BY, and Postgres requires
+  # ORDER BY expressions to appear in the select list of a SELECT DISTINCT.
+  # The sort groups by the primary key, so each record is already one row
+  # and the DISTINCT is dropped rather than rejected.
+  test '::sort(:belongs_to_relationship => {:column => :desc}).distinct drops the redundant DISTINCT' do
+    query = Address.sort(property: {id: :desc}).distinct
+
+    assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
+      SELECT "addresses".* FROM "addresses"
+      LEFT OUTER JOIN "properties" ON "properties"."id" = "addresses"."property_id"
+      GROUP BY "addresses"."id"
+      ORDER BY MAX("properties"."id") DESC
+    SQL
+
+    assert_equal [3, 1, 2], query.map(&:name)
+  end
+
+  # Without the primary key in the select list, the DISTINCT could remove
+  # rows the grouping doesn't, so it stays — and Postgres still rejects it
+  # rather than the duplicates being returned.
+  test '::sort(:belongs_to_relationship => {:column => :desc}).select(:name).distinct raises' do
     assert_raises(ActiveRecord::StatementInvalid) do
-      Address.sort(property: {id: :desc}).distinct.load
+      Address.sort(property: {id: :desc}).select(:name).distinct.load
     end
   end
 
