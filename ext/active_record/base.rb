@@ -244,9 +244,35 @@ module ActiveRecord
         join_dependencies = @sort_join_dependencies +
           (joins_values + left_outer_joins_values).grep(ActiveRecord::Associations::JoinDependency)
         arel.ast.orders.map! { |order| resolve_sort_joins(order, join_dependencies) }
+        arel.distinct(false) if redundant_sort_distinct?
         arel
       ensure
         @sort_join_dependencies = nil
+      end
+
+      # A relation sort groups by the primary key, so each record is already
+      # one row and a DISTINCT over a select list that carries that key
+      # removes nothing — but Postgres rejects it, because the ORDER BY
+      # aggregate isn't in the select list of a SELECT DISTINCT. Callers add
+      # DISTINCT to remove the duplicates a collection filter's join causes,
+      # which the grouping removes anyway, so it's dropped from the query.
+      # A select list that leaves the key out (pluck(:name)) could have
+      # duplicates only DISTINCT removes; that still raises rather than
+      # return them.
+      def redundant_sort_distinct?
+        return false unless @sorted_by_relation && distinct_value
+        return false unless group_values == [klass.arel_table[klass.primary_key]]
+
+        select_values.empty? || select_values.any? { |value| selects_primary_key?(value) }
+      end
+
+      def selects_primary_key?(value)
+        primary_key = klass.primary_key
+        if value.is_a?(Arel::Attributes::Attribute)
+          value.relation == klass.arel_table && (value.name.to_s == primary_key || value.name.to_s == '*')
+        else
+          [primary_key, '*', "#{klass.table_name}.#{primary_key}", "#{klass.table_name}.*"].include?(value.to_s.delete('"'))
+        end
       end
 
       def resolve_sort_joins(node, join_dependencies)

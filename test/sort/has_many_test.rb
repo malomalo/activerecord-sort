@@ -115,6 +115,43 @@ class HasManySortTest < ActiveSupport::TestCase
     end
   end
 
+  # A collection filter joins the collection, repeating a record once per
+  # matching member, and callers add DISTINCT to remove those repeats. The
+  # sort's GROUP BY already does, and Postgres rejects an ORDER BY aggregate
+  # under SELECT DISTINCT, so the DISTINCT is dropped.
+  test '::sort(:has_many_relationship => {:column => :desc}) on a filtered, distinct relation' do
+    query = Property.joins(:addresses).where(addresses: { name: [1, 2, 3] }).sort(addresses: { name: :desc }).distinct
+
+    assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
+      SELECT "properties".* FROM "properties"
+      INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      WHERE "addresses"."name" IN (1, 2, 3)
+      GROUP BY "properties"."id"
+      ORDER BY MAX("addresses"."name") DESC
+    SQL
+
+    assert_equal ['single', 'multi'], query.map(&:name)
+    assert_equal 2, query.count
+    assert_equal 2, query.ids.size
+  end
+
+  test '::sort(:has_many_relationship => {:column => :desc}).distinct keeps records without members' do
+    assert_equal ['empty', 'single', 'multi'], Property.sort(addresses: { name: :desc }).distinct.map(&:name)
+  end
+
+  test '::sort(:has_many_relationship => :column).select(:id).distinct drops the DISTINCT' do
+    assert_equal 3, Property.sort(addresses: :name).select(:id).distinct.load.size
+    assert_equal 3, Property.sort(addresses: :name).distinct.pluck(:id).size
+    assert_equal 3, Property.sort(addresses: :name).select(Property.arel_table[:id]).distinct.load.size
+    assert_equal 3, Property.sort(addresses: :name).select('"properties".*').distinct.load.size
+  end
+
+  test '::sort(:has_many_relationship => :column).pluck(:name).distinct raises' do
+    assert_raises(ActiveRecord::StatementInvalid) do
+      Property.sort(addresses: :name).distinct.pluck(:name)
+    end
+  end
+
   test '::sort(:has_many_relationship => {:column => {:asc => nil}})' do
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), Property.sort(addresses: {id: {asc: nil}}).to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"

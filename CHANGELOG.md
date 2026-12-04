@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- A relation sort now works on a `DISTINCT` relation. It groups by the
+  primary key and orders by an aggregate, which PostgreSQL rejects under
+  `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),
+  so `Library.filter(markets: ...).sort(markets: { name: :desc }).distinct`
+  raised. The grouping already makes each record one row, so the
+  `DISTINCT` is dropped from the query when the select list includes the
+  primary key (the default). A select list without it, such as
+  `pluck(:name)`, still raises rather than return duplicates.
 - Async calculations on a relation sort now return a promise. The
   aggregate override computed the value over the sorted records and
   returned it directly, so `Property.sort(addresses: :id).async_count.value`
