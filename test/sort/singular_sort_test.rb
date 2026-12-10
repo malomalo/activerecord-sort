@@ -187,14 +187,19 @@ class SingularSortTest < ActiveSupport::TestCase
   end
 
   # count follows the limited records, through Rails' own count subquery;
-  # sum, as Rails' does for any order, ignores the limit.
-  test '::sort(:belongs_to_relationship => :column).limit(...) calculations are Rails\' own' do
+  # the other calculations cover the page's records too, through the
+  # override, rather than Rails' (which would sum all 60 views, and give
+  # 0 for the page at offset 2).
+  test '::sort(:belongs_to_relationship => :column).limit(...) calculations cover the page' do
     query = Property.sort(landlord: {name: {asc: :nulls_last}}).limit(2)
 
     assert_equal ['two', 'one'], query.map(&:name)
     assert_equal 2, query.count
     assert_equal 1, query.offset(2).count
-    assert_equal Property.order(:name).limit(2).sum(:views), query.sum(:views)
+    assert_equal 30, query.sum(:views)
+    assert_equal 15, query.average(:views)
+    assert_equal 30, query.offset(2).sum(:views)
+    assert_equal 30, query.offset(2).maximum(:views)
   end
 
   test '::sort(:belongs_to_relationship => :column) async calculations return promises' do

@@ -97,6 +97,40 @@ class BelongsToSortTest < ActiveSupport::TestCase
     assert_equal 3, repeated.distinct.count
   end
 
+  # Aggregates on a page (limit/offset) cover that page's records, as on a
+  # collection sort. Rails' own put the LIMIT/OFFSET on the one-row
+  # aggregate instead: the page 1 sum would be every address's, and page 2
+  # would be 0/nil. The order is addresses 2, 1, 3 (by property name; 3
+  # has no property).
+  test '::sort(:belongs_to_relationship => :column) aggregates on a page cover the page' do
+    sorted = Address.sort(property: :name)
+
+    assert_equal [2, 1, 3], sorted.map(&:name)
+    assert_equal 2, sorted.limit(2).count
+    assert_equal 3, sorted.limit(2).sum(:name)
+    assert_equal 2, sorted.limit(2).maximum(:name)
+    assert_equal 1, sorted.limit(2).offset(2).count
+    assert_equal 3, sorted.limit(2).offset(2).sum(:name)
+    assert_equal 3, sorted.limit(2).offset(2).minimum(:name)
+    assert_equal 2, sorted.offset(1).count
+    assert_equal 4, sorted.offset(1).sum(:name)
+    assert_equal 2, sorted.offset(1).average(:name)
+  end
+
+  # The same on a DISTINCT relation, where count(:col) on a page also
+  # needs the override (Rails' own count subquery keeps the DISTINCT and
+  # the aggregated ORDER BY, which PostgreSQL rejects).
+  test '::sort(:belongs_to_relationship => :column).distinct aggregates on a page cover the page' do
+    sorted = Address.joins('INNER JOIN "properties" "every_property" ON TRUE').sort(property: :name).distinct
+
+    assert_equal 2, sorted.limit(2).count
+    assert_equal 2, sorted.limit(2).count(:property_id)
+    assert_equal 3, sorted.limit(2).sum(:name)
+    assert_equal 1, sorted.limit(2).offset(2).count
+    assert_equal 3, sorted.limit(2).offset(2).sum(:name)
+    assert_equal 4, sorted.offset(1).sum(:name)
+  end
+
   # Calculations on a DISTINCT singular sort apply the DISTINCT to the
   # calculated column. property_id is 1, 2 and NULL.
   test '::sort(:belongs_to_relationship => :column).distinct calculations keep the DISTINCT' do

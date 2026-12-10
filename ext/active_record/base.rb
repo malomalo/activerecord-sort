@@ -437,7 +437,7 @@ module ActiveRecord
       # so Rails' own calculations already give the answer they would
       # without the sort.
       def calculate(operation, column_name)
-        if grouped_by_sort?
+        if sort_calculation_override?(operation, column_name)
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
           # A DISTINCT applies to the calculated column (count(:col),
           # sum, average), not only to the records, so it carries over.
@@ -447,6 +447,31 @@ module ActiveRecord
         else
           super
         end
+      end
+
+      private
+
+      # Whether a calculation goes through the override above rather than
+      # Rails' own.
+      #
+      # A collection sort's grouping and fanned-out rows always need it.
+      #
+      # A sort by only singular associations doesn't fan out, and Rails'
+      # own count gives the right answer for it in every case, and fast: it
+      # counts a page through a subquery, and a DISTINCT through
+      # COUNT(DISTINCT pk) or a SELECT DISTINCT subquery without the order.
+      # Rails' other calculations don't: sum, average, minimum, maximum and
+      # count(:col) put a LIMIT/OFFSET on the one-row aggregate (so a page
+      # sums every record, and a later page gives 0 or nil), and on a
+      # DISTINCT relation they aren't computed over the distinct records
+      # (or, for count(:col) on a page, aren't valid SQL). Those use the
+      # override when the relation is DISTINCT or paged.
+      def sort_calculation_override?(operation, column_name)
+        return grouped_by_sort? if sorted_by_collection?
+        return false unless sorted_by_relation? && group_values.empty?
+        return false if operation.to_s == 'count' && (column_name.nil? || column_name.to_s == 'all')
+
+        distinct_value || !limit_value.nil? || !offset_value.nil?
       end
     end
 

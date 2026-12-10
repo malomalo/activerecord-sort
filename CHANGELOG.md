@@ -20,11 +20,16 @@
     once per address, as `Property.joins(:addresses).order(:name)` does,
     and `count` counts those rows. Add `group(:id)` to collapse them (the
     sort then aggregates its column).
-  - Aggregates use Rails' own calculations, so they match the relation
-    without the sort. `count` with a `limit` or `offset` is unchanged, but
-    `sum`, `average`, `minimum` and `maximum` ignore a `limit` or `offset`,
-    as Rails' do for any order, where before they covered only the
-    limited records.
+  - `count` uses Rails' own calculation, which no longer goes through the
+    sort's grouped subquery (`Photo.sort(account: :name).count` on 1M rows:
+    about 5.2s before, 23ms after). It still counts a page (`limit`,
+    `offset`) and a `DISTINCT` relation correctly. The other calculations
+    (`sum`, `average`, `minimum`, `maximum`, `count(:col)`) also use Rails'
+    own unless the relation is `DISTINCT` or paged; then they still go
+    through the sort's override, so a page's `sum` is that page's records'
+    and a `DISTINCT` relation's is over its distinct records, as before.
+    (Rails' own would put the `LIMIT`/`OFFSET` on the one-row aggregate:
+    the whole table's total, or `0`/`nil` with an offset.)
   - `group(...).count` and other grouped calculations are grouped by the
     caller's columns alone, rather than by those and the primary key.
   - A `DISTINCT` relation sorted by `belongs_to` associations only still
