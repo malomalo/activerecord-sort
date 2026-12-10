@@ -125,9 +125,10 @@ class HasManySortTest < ActiveSupport::TestCase
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties"."id"
       WHERE "addresses"."name" IN (1, 2, 3)
       GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."name") DESC
+      ORDER BY MAX("addresses_properties"."name") DESC
     SQL
 
     assert_equal ['single', 'multi'], query.map(&:name)

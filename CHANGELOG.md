@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A relation sort adds its own `LEFT OUTER JOIN` of the association when
+  the query is built instead of calling `left_outer_joins`, so the
+  association no longer appears in the relation's `joins_values` or
+  `left_outer_joins_values`. Code inspecting a relation's joins, such as
+  activerecord-filter deciding whether to reuse a join the caller wrote,
+  now sees only the joins the caller asked for. The sort's associations
+  are listed in `sort_joins_values`, which chaining and `merge` (from a
+  relation on the same model) carry, and which `unscope(:left_outer_joins)`
+  no longer removes.
+- When the caller also joins the association a relation is sorted by, the
+  sort no longer shares that join: it gets its own, aliased, join and
+  aggregates over every associated row. The caller's join still decides
+  which records are returned, but no longer which rows rank them, so
+  `Property.joins(:addresses).where(addresses: {name: [5, 9]}).sort(addresses: :name)`
+  returns the same records as before, ordered by each one's smallest
+  address overall rather than its smallest address named 5 or 9. The
+  query has one more join, and the `GROUP BY` collapses the rows the two
+  joins multiply.
+- The sort's joins come after the relation's other joins, including
+  string joins, rather than before them.
+
 ### Fixed
 
 - A relation sort now works on a `DISTINCT` relation. It groups by the
@@ -12,6 +35,13 @@
   `DISTINCT` is dropped from the query when the select list includes the
   primary key (the default). A select list without it, such as
   `pluck(:name)`, still raises rather than return duplicates.
+
+- Aggregates on a relation merged with a relation sort
+  (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are
+  computed over the records, as they are on the sorted relation itself.
+  Rails merged the sort's `GROUP BY` but not the tag the aggregate
+  override keyed on, so `count` returned a per-record Hash.
+
 - Async calculations on a relation sort now return a promise. The
   aggregate override computed the value over the sorted records and
   returned it directly, so `Property.sort(addresses: :id).async_count.value`

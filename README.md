@@ -84,6 +84,22 @@ Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 # => "   ORDER BY MIN(tags.name) ASC"
 ```
 
+The sort adds its join itself when the query is built, so it isn't listed in
+the relation's `joins_values` or `left_outer_joins_values`, which keep only the
+joins you asked for. If you join the same association yourself, the sort still
+uses a join of its own, aliased, and ranks each record by all of its associated
+rows; your join only decides which records are returned:
+
+```ruby
+Property.joins(:addresses).where(addresses: {name: 'x'}).sort(addresses: :id).to_sql
+# => "SELECT properties.* FROM properties
+# => "   INNER JOIN addresses ON addresses.property_id = properties.id
+# => "   LEFT OUTER JOIN addresses addresses_properties ON addresses_properties.property_id = properties.id
+# => "   WHERE addresses.name = 'x'
+# => "   GROUP BY properties.id
+# => "   ORDER BY MIN(addresses_properties.id) ASC"
+```
+
 A relation sort is order-only — it never adds or removes records — so
 aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
 `maximum`) are computed over the records themselves, not the sort's
