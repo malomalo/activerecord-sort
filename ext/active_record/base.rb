@@ -215,6 +215,12 @@ module ActiveRecord
       !sort_joins_values.empty?
     end
 
+    # Whether the relation is grouped by the sort's primary key alone (no
+    # group of the caller's own), so each record is one row.
+    def grouped_by_sort?
+      sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+    end
+
   end
 
   module Sort
@@ -297,8 +303,7 @@ module ActiveRecord
       # duplicates only DISTINCT removes; that still raises rather than
       # return them.
       def redundant_sort_distinct?
-        return false unless sorted_by_relation? && distinct_value
-        return false unless group_values == [model.arel_table[model.primary_key]]
+        return false unless distinct_value && grouped_by_sort?
 
         return true if select_values.empty?
 
@@ -368,7 +373,7 @@ module ActiveRecord
       # calculation (async_count, async_sum, ...) runs that outer query
       # asynchronously, so it returns a promise as Rails' own does.
       def calculate(operation, column_name)
-        if sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+        if grouped_by_sort?
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
           # A DISTINCT applies to the calculated column (count(:col),
           # sum, average), not only to the records, so it carries over.
