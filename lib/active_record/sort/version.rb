@@ -1,5 +1,7 @@
+# frozen_string_literal: true
+
 module ActiveRecord
   module Sort
-    VERSION = '6.1.0.1'
+    VERSION = '8.1.0'
   end
 end

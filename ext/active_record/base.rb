@@ -1,9 +1,23 @@
+# frozen_string_literal: true
+
 require 'active_record'
 require 'active_record/relation'
 
 module ActiveRecord
-  module QueryMethods
-  # class << self
+  # Prepended onto ActiveRecord::QueryMethods (see lib/active_record/sort.rb).
+  # Living in a separate module keeps these methods out of
+  # QueryMethods.public_instance_methods(false) — which Rails' own
+  # delegation tests assert against — while relations still respond to them.
+  module Sort
+
+    # Raised when a sort references an unrecognized column or association,
+    # or an unknown direction. Subclasses StatementInvalid so existing
+    # `rescue ActiveRecord::StatementInvalid` handlers — the safety
+    # contract that makes it OK to pass request params straight through —
+    # keep working, while callers can rescue this narrower class to tell a
+    # bad sort parameter apart from a genuine database error.
+    class InvalidSort < ActiveRecord::StatementInvalid
+    end
 
     # ordering:
     # :id
@@ -13,39 +27,54 @@ module ActiveRecord
     # :listings => :id
     # :listings => {:id => {:asc => :nulls_first}}
     # :random
-    def sort(*ordering)
+    def sort(*ordering, &block)
+      # With no arguments, fall back to Ruby's Enumerable#sort so code (and
+      # Rails' own test suite) that calls `relation.sort` expecting Ruby
+      # semantics keeps working. The ordering DSL only applies when given
+      # arguments; `sort(nil)`/`sort([])` still return the relation for
+      # chaining.
+      return super(&block) if ordering.empty?
+
       resource = all
       ordering.compact!
       ordering.flatten!
       return resource if ordering.size == 0
 
-      order_columns = []
       ordering.each do |order|
         order = Array(order)
         order.each do |column_or_relation, options|
-          if custom = self.sorts[column_or_relation.to_s]
+          key = column_or_relation.to_s
+
+          if custom = model.sorts[key]
             resource = resource.sort_for_custom(custom, options)
-          elsif column_or_relation.to_sym == :random
-            resource = resource.random_sort
-          elsif self.column_names.include?(column_or_relation.to_s)
-            resource = resource.sort_for_column(self.arel_table[column_or_relation.to_s], options)
-          elsif reflect_on_association(column_or_relation.to_sym)
-            resource = resource.sort_for_relation(column_or_relation.to_sym, options, order_columns)
+          elsif key == 'random'
+            resource = resource.order(Arel::Nodes::RandomOrdering.new)
+          elsif self.column_names.include?(key)
+            resource = resource.sort_for_column(self.arel_table[key], options)
+          elsif reflect_on_association(key)
+            resource = resource.sort_for_relation(key, options)
           else
-            raise ActiveRecord::StatementInvalid.new("Unkown column #{column_or_relation}")
+            raise InvalidSort.new("Unknown column #{key}")
           end
         end
-      end
-      
-      if order_columns.present?
-        resource = resource.select(resource.klass.arel_table[Arel::Nodes::SqlLiteral.new('*')], *order_columns)
       end
 
       resource
     end
-    
-    def random_sort
-      self.order(Arel::Nodes::RandomOrdering.new)
+
+    # Like #sort, but replaces any order the relation already has, as
+    # +reorder+ does for +order+, including the order of an association's or
+    # default scope:
+    #
+    #   Property.order(:name).resort(:id)
+    #   # => "...ORDER BY properties.id ASC"
+    #
+    # With no ordering, or a blank one, its order is removed, as
+    # +reorder(nil)+ does. A +default_order+ (Rails 8.2+) still applies when
+    # the relation has no other order, as it does after +reorder(nil)+.
+    def resort(*ordering)
+      resource = reorder(nil)
+      ordering.empty? ? resource : resource.sort(*ordering)
     end
 
     def sort_for_custom(custom, options)
@@ -57,83 +86,296 @@ module ActiveRecord
       result.is_a?(ActiveRecord::Relation) ? result : resource
     end
 
-    # TODO: probably don't need to cast to sym
-    def sort_for_column(column, options)
-      direction = (options.is_a?(Hash) || options.class.name == "ActionController::Parameters" ? options.keys.first.to_sym : options.to_s.downcase.to_sym)
+    # Normalizes per-column sort options into [direction, nulls]. A blank
+    # direction — a bare column, or "" as query params often produce —
+    # means 'asc'; a blank or nil value means no NULLS clause.
+    def sort_direction_and_nulls(options)
+      if options.blank?
+        ['asc', nil]
+      elsif options.is_a?(Hash) || options.class.name == "ActionController::Parameters"
+        direction = options.keys.first.to_s.downcase
 
-      nulls = (options.is_a?(Hash) ? options.values.first.to_sym : nil)
-      if direction == :desc
-        self.order(Arel::Nodes::Descending.new(column, nulls))
-      elsif direction == :asc || direction == :''
-        self.order(Arel::Nodes::Ascending.new(column, nulls))
+        if direction == 'asc' || direction == 'desc'
+          [direction, sort_nulls(options.values.first)]
+        else
+          [direction, nil]
+        end
       else
-        raise ActiveRecord::StatementInvalid.new("Unkown ordering #{direction}")
+        [options.to_s.downcase, nil]
       end
     end
 
-    def sort_for_relation(relation, options, order_columns)
+    # Cast on the way out: Arel's visitor matches the nulls value with
+    # `case o.nulls when :nulls_first`, so this is the one value that has
+    # to reach the node as a symbol.
+    def sort_nulls(value)
+      return nil if value.blank?
+
+      nulls = value.to_s.downcase
+      if nulls != 'nulls_first' && nulls != 'nulls_last'
+        raise InvalidSort.new("Unknown nulls ordering #{value}")
+      end
+
+      nulls.to_sym
+    end
+
+    # The associations a relation sort joins. They're kept apart from
+    # joins_values and left_outer_joins_values, which hold only the joins
+    # the caller asked for: the sort adds its own LEFT OUTER JOIN of each
+    # when the query is built (see JoinAliases#build_joins), aliased if the
+    # caller joined the same association, so other code inspecting a
+    # relation's joins never mistakes the sort's for the caller's, and the
+    # sort always aggregates over every associated row. Stored in the
+    # relation's values like Rails' own, so spawn, clone and except carry
+    # it; Merger carries it through merge.
+    def sort_joins_values
+      @values.fetch(:sort_joins, QueryMethods::FROZEN_EMPTY_ARRAY)
+    end
+
+    def sort_joins_values=(value)
+      assert_modifiable!
+      @values[:sort_joins] = value
+    end
+
+    def sort_for_column(column, options)
+      direction, nulls = sort_direction_and_nulls(options)
+
+      if direction == 'desc'
+        self.order(Arel::Nodes::Descending.new(column, nulls))
+      elsif direction == 'asc'
+        self.order(Arel::Nodes::Ascending.new(column, nulls))
+      else
+        raise InvalidSort.new("Unknown ordering #{direction}")
+      end
+    end
+
+    # The sort key lives only in the ORDER BY — nothing is added to the
+    # select list. That keeps the ORDER BY self-contained (so pluck/ids,
+    # which replace the select list, keep the sort), leaves the caller's
+    # select untouched, and means loaded records carry exactly their own
+    # attributes (a selected join column would overwrite a same-named
+    # attribute on the base table).
+    def sort_for_relation(relation, options)
       resource = self
       relation = reflect_on_association(relation)
+      options = [options] if !options.is_a?(Array)
 
-      if relation.macro == :has_many
-        options = [options] if !options.is_a?(Array)
-
-        options.each do |order|
-          order = Array(order)
-          order.each do |column, options|
-            column = Arel::Attributes::Relation.new(relation.klass.arel_table[column], relation.name)
-            order_columns.push(column)
-            direction = (options.is_a?(Hash) ? options.keys.first.to_sym : options.to_s.downcase.to_sym)
-
-            nulls = (options.is_a?(Hash) ? options.values.first.to_sym : nil)
-            if direction == :desc
-              # aggregation = Arel::Nodes::Max.new([column], "max_#{relation.name}_#{column.name}")
-              # order = Arel::Nodes::Descending.new(Arel::Nodes::SqlLiteral.new("max_#{relation.name}_#{column.name}"), nulls)
-
-              if relation.options[:through]
-                resource = resource.joins(relation.options[:through] => relation.source_reflection_name)
-              else
-                resource = resource.joins(relation.name)
-              end
-              # resource = resource.select(aggregation)
-              # resource = resource.order(order)
-              resource = resource.order(Arel::Nodes::Descending.new(column, nulls))
-            else
-              # aggregation = Arel::Nodes::Min.new([column], "min_#{relation.name}_#{column.name}")
-              order = Arel::Nodes::Ascending.new(Arel::Nodes::SqlLiteral.new("min_#{relation.name}_#{column.name}"), nulls)
-
-              resource = resource.joins(relation.name)
-              # resource = resource.select(aggregation)
-              # resource = resource.order(order)
-              resource = resource.order(Arel::Nodes::Ascending.new(column, nulls))
-            end
+      # LEFT JOIN the association, group by this table's primary key — so
+      # rows don't fan / duplicate and records with an empty collection
+      # still appear — and order by an aggregate of the requested column:
+      #
+      #   SELECT properties.*
+      #   FROM properties
+      #   LEFT JOIN properties_tags ON properties_tags.property_id = properties.id
+      #   LEFT JOIN tags ON tags.id = properties_tags.tag_id
+      #   GROUP BY properties.id
+      #   ORDER BY MIN(tags.name) ASC
+      #
+      # Ascending keys each record by its smallest member (MIN), descending
+      # by its largest (MAX) — the member you'd expect to see first in that
+      # direction. Toggling asc/desc therefore re-keys multi-value records
+      # rather than strictly reversing the list.
+      options.each do |order|
+        Array(order).each do |column_name, column_options|
+          if !relation.klass.column_names.include?(column_name.to_s)
+            raise InvalidSort.new("Unknown column #{column_name}")
           end
-        end
-      elsif relation.macro == :belongs_to || relation.macro == :has_one
-        options = [options] if !options.is_a?(Array)
 
-        options.each do |order|
-          order = Array(order)
-          order.each do |column, options|
-            column = relation.klass.arel_table[column]
-            order_columns.push(column)
-            direction = (options.is_a?(Hash) ? options.keys.first.to_sym : options.to_s.downcase.to_sym)
+          # A collection (has_many / has_and_belongs_to_many) wraps the
+          # attribute in an Arel::Attributes::Relation so the aggregate
+          # references the joined table correctly; a singular association
+          # (belongs_to / has_one) uses the plain attribute. Either way the
+          # attribute is a JoinedAttribute, pointed at the table (or alias)
+          # the association's join actually uses once the query is built.
+          column = JoinedAttribute.new(relation, column_name)
+          column = Arel::Attributes::Relation.new(column, relation.name) if relation.collection?
 
-            nulls = (options.is_a?(Hash) ? options.values.first.to_sym : nil)
-            if direction == :asc
-              order = Arel::Nodes::Ascending.new(column, nulls)
-            else
-              order = Arel::Nodes::Descending.new(column, nulls)
-            end
+          direction, nulls = sort_direction_and_nulls(column_options)
 
-            resource = resource.left_outer_joins(relation.name)
-            resource = resource.order(order)
+          order = if direction == 'desc'
+            Arel::Nodes::Descending.new(column.maximum, nulls)
+          elsif direction == 'asc'
+            Arel::Nodes::Ascending.new(column.minimum, nulls)
+          else
+            raise InvalidSort.new("Unknown ordering #{direction}")
           end
+
+          resource = resource.order(order)
         end
       end
 
+      # The sort's own LEFT OUTER JOIN, added when the query is built.
+      resource = resource.spawn
+      resource.sort_joins_values |= [relation.name]
+
+      # Group by the primary key so the aggregate collapses the joined,
+      # fanned-out rows to one per record. Every relation sort adds this,
+      # so only add it once: ActiveRecord < 8.1's group! appends rather
+      # than unioning, which would leave a duplicate [pk, pk] that trips
+      # the count override's group_values check below.
+      # TODO: once Rails <= 8.0 is no longer supported, group! unions on
+      # its own — drop the include? guard and just group(primary_key).
+      primary_key = model.arel_table[model.primary_key]
+      resource = resource.group(primary_key) unless resource.group_values.include?(primary_key)
       resource
     end
 
+    # Whether the relation has a relation sort, which the aggregate
+    # override below keys on.
+    def sorted_by_relation?
+      !sort_joins_values.empty?
+    end
+
+  end
+
+  module Sort
+    # A column of a sorted association. Rails aliases a table it joins more
+    # than once — a second belongs_to to the same model, a scoped has_many,
+    # a self-join, or a table the caller already joined — and which join
+    # gets the alias depends on every join in the final query, so the sort
+    # can't name the table up front. This stands in for the column until
+    # the query is built, when JoinAliases swaps in the association's
+    # actual table. The reflection is part of its identity, so sorts on two
+    # associations to the same table aren't deduplicated as one.
+    class JoinedAttribute < Arel::Attributes::Attribute
+      attr_reader :reflection
+
+      def initialize(reflection, name)
+        super(reflection.klass.arel_table, name)
+        @reflection = reflection
+      end
+
+      def eql?(other)
+        super && reflection == other.reflection
+      end
+      alias == eql?
+
+      def hash
+        [super, reflection].hash
+      end
+    end
+
+    module JoinAliases
+      private
+
+      # Builds the query, recording the sort's join dependencies as
+      # build_joins builds them, then points each JoinedAttribute in the
+      # ORDER BY at the table its association was joined as. The orders are
+      # rebuilt rather than modified: order nodes are shared with every
+      # relation chained from this one, and those can join differently.
+      def build_arel(...)
+        return super if order_values.empty?
+
+        @sort_join_dependencies = []
+        arel = super
+        arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
+        arel
+      ensure
+        @sort_join_dependencies = nil
+      end
+
+      # Adds the sort's LEFT OUTER JOINs after every other join, as a join
+      # dependency of their own: Rails would fold them into a join of the
+      # same association the caller asked for, which may be filtered (or
+      # an INNER JOIN), and the sort has to see every associated row. The
+      # alias tracker starts from all the joins already built, so a table
+      # joined before — by the caller, an eager load, or a string join —
+      # gets the sort's join aliased instead. The tracker gets a copy of
+      # the joins, as it counts them lazily and the sort's are added to
+      # join_sources after.
+      def build_joins(join_sources, aliases = nil, *)
+        join_sources = super
+        return join_sources if sort_joins_values.empty?
+
+        join_dependency = construct_join_dependency(sort_joins_values, Arel::Nodes::OuterJoin)
+        join_sources.concat(join_dependency.join_constraints([], alias_tracker(join_sources.dup, aliases), []))
+        @sort_join_dependencies&.push(join_dependency)
+        join_sources
+      end
+
+      def resolve_sort_joins(node, join_dependencies)
+        case node
+        when JoinedAttribute
+          table = sort_join_table(node.reflection, join_dependencies)
+          raise InvalidSort.new("Can't find the join for #{node.reflection.name} to sort by") unless table
+          table[node.name]
+        when Arel::Attributes::Relation
+          rebuild_sort_node(node, :relation, resolve_sort_joins(node.relation, join_dependencies))
+        when Arel::Nodes::Unary
+          rebuild_sort_node(node, :expr, resolve_sort_joins(node.expr, join_dependencies))
+        when Arel::Nodes::Function
+          rebuild_sort_node(node, :expressions, node.expressions.map { |e| resolve_sort_joins(e, join_dependencies) })
+        else
+          node
+        end
+      end
+
+      def rebuild_sort_node(node, attribute, value)
+        return node if node.public_send(attribute) == value
+
+        node = node.dup
+        node.public_send(:"#{attribute}=", value)
+        node
+      end
+
+      # The table of the sort's own top-level join of the association —
+      # never the caller's or an eager load's, which may be filtered.
+      def sort_join_table(reflection, join_dependencies)
+        join_dependencies.each do |join_dependency|
+          join_dependency.send(:join_root).children.each do |join|
+            if join.table && join.reflection.name == reflection.name && join.reflection.active_record == reflection.active_record
+              return join.table
+            end
+          end
+        end
+        nil
+      end
+    end
+
+    module Calculations
+      # sort_for_relation groups by the primary key and LEFT JOINs the
+      # relation, so aggregates would see grouped, fanned-out rows: count
+      # returns a per-group Hash, and sum/average weigh a record once per
+      # collection member. But a relation sort is order-only — records are
+      # never added or removed — so every aggregate has a well-defined
+      # answer: compute it over the base table restricted to the sorted
+      # relation's (distinct) primary keys. User joins and conditions still
+      # apply inside the subquery, and a user-added group falls through to
+      # the standard grouped behavior. The subquery keeps the group and
+      # order so a limit or offset picks the same records loading would,
+      # rather than counting off fanned-out, unordered rows. The outer query
+      # is unscoped: the subquery already carries whatever default scope the
+      # relation kept, and must not have one it removed put back. An async
+      # calculation (async_count, async_sum, ...) runs that outer query
+      # asynchronously, so it returns a promise as Rails' own does.
+      def calculate(operation, column_name)
+        if sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+          relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
+          relation.async! if @async
+          relation.calculate(operation, column_name)
+        else
+          super
+        end
+      end
+    end
+
+    module Merger
+      # Carries the sort's joins through merge, alongside the order and
+      # group Rails merges itself. Only from a relation on the same model:
+      # the sort groups by its model's primary key, which a relation on
+      # another model can't be grouped by, so a sort merged in from one
+      # raises InvalidSort when the query is built.
+      def merge
+        super
+        if other.model == relation.model && !other.sort_joins_values.empty?
+          relation.sort_joins_values |= other.sort_joins_values
+        end
+        relation
+      end
+    end
   end
 end
+
+ActiveRecord::Relation.prepend(ActiveRecord::Sort::Calculations)
+ActiveRecord::Relation.prepend(ActiveRecord::Sort::JoinAliases)
+ActiveRecord::Relation::Merger.prepend(ActiveRecord::Sort::Merger)

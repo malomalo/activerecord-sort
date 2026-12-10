@@ -2,6 +2,33 @@ require 'test_helper'
 
 class SortCustomTest < ActiveSupport::TestCase
 
+  schema do
+    create_table "addresses", force: :cascade do |t|
+      t.integer  "name"
+      t.integer  "property_id"
+    end
+
+    create_table "properties", force: :cascade do |t|
+      t.string   "name",                 limit: 255
+    end
+  end
+
+  class Address < ActiveRecord::Base
+    belongs_to :property
+  end
+
+  class Property < ActiveRecord::Base
+    has_many :addresses
+
+    sort_on(:by_name) { |options| order(name: options || :asc) }
+
+    sort_on(:by_address_count, :addresses) do |options|
+      direction = options.is_a?(Hash) ? options.keys.first : options
+      direction ||= :asc
+      order(Arel.sql("COUNT(\"addresses\".\"id\") #{direction.to_s.upcase}")).group('"properties"."id"')
+    end
+  end
+
   class Listing < ActiveRecord::Base
     self.table_name = 'properties'
     sort_on(:id) { |_options| order(id: :desc) }
