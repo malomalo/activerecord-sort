@@ -108,6 +108,24 @@ module ActiveRecord
       nulls.to_sym
     end
 
+    # The associations a relation sort joins. They're kept apart from
+    # joins_values and left_outer_joins_values, which hold only the joins
+    # the caller asked for: the sort adds its own LEFT OUTER JOIN of each
+    # when the query is built (see JoinAliases#build_joins), aliased if the
+    # caller joined the same association, so other code inspecting a
+    # relation's joins never mistakes the sort's for the caller's, and the
+    # sort always aggregates over every associated row. Stored in the
+    # relation's values like Rails' own, so spawn, clone and except carry
+    # it; Merger carries it through merge.
+    def sort_joins_values
+      @values.fetch(:sort_joins, QueryMethods::FROZEN_EMPTY_ARRAY)
+    end
+
+    def sort_joins_values=(value)
+      assert_modifiable!
+      @values[:sort_joins] = value
+    end
+
     def sort_for_column(column, options)
       direction, nulls = sort_direction_and_nulls(options)
 
@@ -171,10 +189,13 @@ module ActiveRecord
             raise InvalidSort.new("Unknown ordering #{direction}")
           end
 
-          resource = resource.left_outer_joins(relation.name)
           resource = resource.order(order)
         end
       end
+
+      # The sort's own LEFT OUTER JOIN, added when the query is built.
+      resource = resource.spawn
+      resource.sort_joins_values |= [relation.name]
 
       # Group by the primary key so the aggregate collapses the joined,
       # fanned-out rows to one per record. Every relation sort adds this,
@@ -185,11 +206,13 @@ module ActiveRecord
       # its own — drop the include? guard and just group(primary_key).
       primary_key = klass.arel_table[klass.primary_key]
       resource = resource.group(primary_key) unless resource.group_values.include?(primary_key)
-      # Tag the relation for the count override below. Chained relations
-      # are built with clone, which copies instance variables, so the tag
-      # survives further chaining.
-      resource.instance_variable_set(:@sorted_by_relation, true)
       resource
+    end
+
+    # Whether the relation has a relation sort, which the aggregate
+    # override below keys on.
+    def sorted_by_relation?
+      !sort_joins_values.empty?
     end
 
   end
@@ -222,31 +245,42 @@ module ActiveRecord
     end
 
     module JoinAliases
-      def construct_join_dependency(associations, join_type) # :nodoc:
-        join_dependency = super
-        @sort_join_dependencies << join_dependency if @sort_join_dependencies
-        join_dependency
-      end
-
       private
 
-      # Builds the query, recording the join dependencies Rails constructs
-      # for it, then points each JoinedAttribute in the ORDER BY at the
-      # table its association was joined as. The orders are rebuilt rather
-      # than modified: order nodes are shared with every relation chained
-      # from this one, and those can join differently.
+      # Builds the query, recording the sort's join dependencies as
+      # build_joins builds them, then points each JoinedAttribute in the
+      # ORDER BY at the table its association was joined as. The orders are
+      # rebuilt rather than modified: order nodes are shared with every
+      # relation chained from this one, and those can join differently.
       def build_arel(...)
         return super if order_values.empty?
 
         @sort_join_dependencies = []
         arel = super
-        # Plus those built beforehand, as eager loading and merge do.
-        join_dependencies = @sort_join_dependencies +
-          (joins_values + left_outer_joins_values).grep(ActiveRecord::Associations::JoinDependency)
+        join_dependencies = @sort_join_dependencies
         arel.ast.orders.map! { |order| resolve_sort_joins(order, join_dependencies) }
         arel
       ensure
         @sort_join_dependencies = nil
+      end
+
+      # Adds the sort's LEFT OUTER JOINs after every other join, as a join
+      # dependency of their own: Rails would fold them into a join of the
+      # same association the caller asked for, which may be filtered (or
+      # an INNER JOIN), and the sort has to see every associated row. The
+      # alias tracker starts from all the joins already built, so a table
+      # joined before — by the caller, an eager load, or a string join —
+      # gets the sort's join aliased instead. The tracker gets a copy of
+      # the joins, as it counts them lazily and the sort's are added to
+      # join_sources after.
+      def build_joins(join_sources, aliases = nil, *)
+        join_sources = super
+        return join_sources if sort_joins_values.empty?
+
+        join_dependency = construct_join_dependency(sort_joins_values, Arel::Nodes::OuterJoin)
+        join_sources.concat(join_dependency.join_constraints([], alias_tracker(join_sources.dup, aliases), []))
+        @sort_join_dependencies&.push(join_dependency)
+        join_sources
       end
 
       def resolve_sort_joins(node, join_dependencies)
@@ -274,9 +308,8 @@ module ActiveRecord
         node
       end
 
-      # The table of a top-level join of the association. Every join of it
-      # (the sort's own LEFT JOIN, the caller's, an eager load's) has the
-      # same conditions, so the first found will do.
+      # The table of the sort's own top-level join of the association —
+      # never the caller's or an eager load's, which may be filtered.
       def sort_join_table(reflection, join_dependencies)
         join_dependencies.each do |join_dependency|
           join_dependency.send(:join_root).children.each do |join|
@@ -306,7 +339,7 @@ module ActiveRecord
       # calculation (async_count, async_sum, ...) runs that outer query
       # asynchronously, so it returns a promise as Rails' own does.
       def calculate(operation, column_name)
-        if @sorted_by_relation && group_values == [klass.arel_table[klass.primary_key]]
+        if sorted_by_relation? && group_values == [klass.arel_table[klass.primary_key]]
           relation = klass.unscoped.where(klass.primary_key => except(:select).select(klass.primary_key))
           relation.async! if @async
           relation.calculate(operation, column_name)
@@ -315,8 +348,24 @@ module ActiveRecord
         end
       end
     end
+
+    module Merger
+      # Carries the sort's joins through merge, alongside the order and
+      # group Rails merges itself. Only from a relation on the same model:
+      # the sort groups by its model's primary key, which a relation on
+      # another model can't be grouped by, so a sort merged in from one
+      # raises InvalidSort when the query is built.
+      def merge
+        super
+        if other.klass == relation.klass && !other.sort_joins_values.empty?
+          relation.sort_joins_values |= other.sort_joins_values
+        end
+        relation
+      end
+    end
   end
 end
 
 ActiveRecord::Relation.prepend(ActiveRecord::Sort::Calculations)
 ActiveRecord::Relation.prepend(ActiveRecord::Sort::JoinAliases)
+ActiveRecord::Relation::Merger.prepend(ActiveRecord::Sort::Merger)

@@ -161,13 +161,14 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_equal ['two', 'three', 'one'], query.reverse_order.map(&:name)
   end
 
+  # The sort's joins come after every other join, string joins included.
   test '::joins("...").sort(:belongs_to_relationship => :column) with the table already joined by a string' do
     query = Property.joins('INNER JOIN landlords ON landlords.id = properties.manager_id').sort(landlord: :name, name: :desc)
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
       INNER JOIN landlords ON landlords.id = properties.manager_id
+      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
       GROUP BY "properties"."id"
       ORDER BY MIN("landlords_properties"."name") ASC, "properties"."name" DESC
     SQL
@@ -175,17 +176,20 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_equal ['three', 'one', 'two'], query.map(&:name)
   end
 
-  # The sort shares a join of the association the relation already has,
-  # and repeated sorts on it share one join.
+  # The sort doesn't share the caller's join of the association — that
+  # join may be filtered — but repeated sorts on it share one join.
   test '::joins(:belongs_to_relationship).sort(:belongs_to_relationship => :column).sort(...)' do
-    query = Property.joins(:manager).sort(manager: :name).sort(manager: {name: :desc})
+    query = Property.joins(:manager).sort(manager: :name).sort(manager: {name: :desc}, name: :asc)
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
+      LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("landlords"."name") ASC, MAX("landlords"."name") DESC
+      ORDER BY MIN("managers_properties"."name") ASC, MAX("managers_properties"."name") DESC, "properties"."name" ASC
     SQL
+
+    assert_equal ['three', 'two', 'one'], query.map(&:name)
   end
 
   test '::sort(:has_many_relationship => :column, :scoped_has_many_relationship_to_the_same_table => :column)' do
@@ -252,10 +256,23 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_equal ['two', 'one', 'three'], Property.sort(featured_tags: {name: :asc}, tags: :name).map(&:name)
   end
 
+  # The sort's join isn't one of the relation's left_outer_joins, so
+  # removing those leaves it in place.
+  test '::sort(:relationship => :column).unscope(:left_outer_joins) keeps the sort\'s join' do
+    query = Property.left_outer_joins(:landlord).sort(manager: :name).unscope(:left_outer_joins)
+
+    assert_sql(<<-SQL, query)
+      SELECT "properties".* FROM "properties"
+      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
+      GROUP BY "properties"."id"
+      ORDER BY MIN("landlords"."name") ASC
+    SQL
+  end
+
   # Without the sort's join there is no table to order by; raise rather
   # than order by whatever else has the table's name.
   test '::sort(:relationship => :column) without the join raises' do
-    query = Property.joins(:landlord).sort(manager: :name).unscope(:left_outer_joins)
+    query = Property.joins(:landlord).order(*Property.sort(manager: :name).order_values)
 
     assert_raises(ActiveRecord::Sort::InvalidSort) { query.to_sql }
   end
