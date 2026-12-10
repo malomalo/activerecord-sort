@@ -35,6 +35,8 @@
   `DISTINCT` is dropped from the query when the select list includes the
   primary key (the default). A select list without it, such as
   `pluck(:name)`, still raises rather than return duplicates.
+  Calculations keep the `DISTINCT` on the calculated column, so
+  `distinct.count(:col)`, `sum` and `average` count each value once.
 
 - Aggregates on a relation merged with a relation sort
   (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are

@@ -366,6 +366,9 @@ module ActiveRecord
       def calculate(operation, column_name)
         if sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
+          # A DISTINCT applies to the calculated column (count(:col),
+          # sum, average), not only to the records, so it carries over.
+          relation = relation.distinct if distinct_value
           relation.async! if @async
           relation.calculate(operation, column_name)
         else

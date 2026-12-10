@@ -147,6 +147,20 @@ class HasManySortTest < ActiveSupport::TestCase
     assert_equal 3, Property.sort(addresses: :name).select('"properties".*').distinct.load.size
   end
 
+  # The sort's calculation override computes over the sorted records' ids;
+  # it must keep the DISTINCT, which applies to the calculated column, not
+  # just to the records. multi's two addresses share a property_id.
+  test '::sort(:belongs_to_relationship => :column).distinct calculations keep the DISTINCT' do
+    sorted = Address.sort(property: :name).distinct
+
+    assert_equal 2, sorted.count(:property_id)
+    assert_equal Address.distinct.count(:property_id), sorted.count(:property_id)
+    assert_equal Address.distinct.sum(:property_id), sorted.sum(:property_id)
+    assert_equal Address.distinct.average(:property_id), sorted.average(:property_id)
+    assert_equal 2, sorted.async_count(:property_id).value
+    assert_equal 3, sorted.count
+  end
+
   test '::sort(:has_many_relationship => :column).pluck(:name).distinct raises' do
     assert_raises(ActiveRecord::StatementInvalid) do
       Property.sort(addresses: :name).distinct.pluck(:name)
