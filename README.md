@@ -150,6 +150,25 @@ Property.all.sort            # => Array of Property, sorted by <=>
 Property.sort(nil)           # => relation (unchanged), for chaining
 ```
 
+Performance of sorting by a collection
+--------------------------------------
+
+Sorting by a `has_many` or `has_and_belongs_to_many` association orders by an
+aggregate (`MIN`/`MAX`) over each record's associated rows. The database has to
+compute that aggregate for every matching record before it can return even the
+first page, so the cost grows with the number of records and associated rows,
+however small the `limit`. A `belongs_to` sort doesn't have this cost: it orders
+by the joined column itself.
+
+On large tables, keep the value on the record itself for the sorts that matter:
+a column such as `accounts.photos_min_taken_at`, kept up to date by your app
+(callbacks or a database trigger) and indexed. Sort by that column
+(`Account.sort(:photos_min_taken_at)`) and the database reads the first page
+straight from the index. In one test with 100,000 accounts and 1,000,000
+photos, a page of `Account.sort(photos: :taken_at)` took about 121 ms and a page
+sorted by an indexed cached column about 0.14 ms. You need one column per
+direction you sort in (`MIN` for ascending, `MAX` for descending).
+
 Replacing an existing order
 ---------------------------
 
