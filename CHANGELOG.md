@@ -27,6 +27,20 @@
 
 ### Fixed
 
+- A relation sort now works on a `DISTINCT` relation. It groups by the
+  primary key and orders by an aggregate, which PostgreSQL rejects under
+  `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),
+  so `Property.joins(:addresses).where(addresses: { name: [1, 2] }).sort(addresses: { name: :desc }).distinct`
+  raised. The grouping already makes each record one row, so the
+  `DISTINCT` is dropped from the query when the select list includes the
+  primary key (the default). A select list without it, such as
+  `pluck(:name)`, still raises rather than return duplicates. Only simple
+  select lists are recognised (`select(:id)`, an Arel attribute, `*`,
+  `"properties".*`); others, such as `select('properties.id, properties.name')`
+  or `select('id AS id')`, keep the `DISTINCT` and still raise.
+  Calculations keep the `DISTINCT` on the calculated column, so
+  `distinct.count(:col)`, `sum` and `average` count each value once.
+
 - Aggregates on a relation merged with a relation sort
   (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are
   computed over the records, as they are on the sorted relation itself.

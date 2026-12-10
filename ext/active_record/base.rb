@@ -215,6 +215,12 @@ module ActiveRecord
       !sort_joins_values.empty?
     end
 
+    # Whether the relation is grouped by the sort's primary key alone (no
+    # group of the caller's own), so each record is one row.
+    def grouped_by_sort?
+      sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+    end
+
   end
 
   module Sort
@@ -258,6 +264,11 @@ module ActiveRecord
         @sort_join_dependencies = []
         arel = super
         arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
+        # Only a plain DISTINCT: distinct(false) clears whatever quantifier
+        # is set, including a DISTINCT ON, which isn't redundant.
+        if redundant_sort_distinct? && arel.ast.cores.last.set_quantifier.instance_of?(Arel::Nodes::Distinct)
+          arel.distinct(false)
+        end
         arel
       ensure
         @sort_join_dependencies = nil
@@ -280,6 +291,30 @@ module ActiveRecord
         join_sources.concat(join_dependency.join_constraints([], alias_tracker(join_sources.dup, aliases), []))
         @sort_join_dependencies&.push(join_dependency)
         join_sources
+      end
+
+      # A relation sort groups by the primary key, so each record is already
+      # one row and a DISTINCT over a select list that carries that key
+      # removes nothing — but Postgres rejects it, because the ORDER BY
+      # aggregate isn't in the select list of a SELECT DISTINCT. Callers add
+      # DISTINCT to remove the duplicates a collection filter's join causes,
+      # which the grouping removes anyway, so it's dropped from the query.
+      # A select list that leaves the key out (pluck(:name)) could have
+      # duplicates only DISTINCT removes; that still raises rather than
+      # return them.
+      def redundant_sort_distinct?
+        return false unless distinct_value && grouped_by_sort?
+
+        return true if select_values.empty?
+
+        primary_key = model.primary_key
+        select_values.any? do |value|
+          if value.is_a?(Arel::Attributes::Attribute)
+            value.relation == model.arel_table && (value.name.to_s == primary_key || value.name.to_s == '*')
+          else
+            [primary_key, '*', "#{model.table_name}.#{primary_key}", "#{model.table_name}.*"].include?(value.to_s.delete('"'))
+          end
+        end
       end
 
       def resolve_sort_joins(node, join_dependencies)
@@ -338,8 +373,11 @@ module ActiveRecord
       # calculation (async_count, async_sum, ...) runs that outer query
       # asynchronously, so it returns a promise as Rails' own does.
       def calculate(operation, column_name)
-        if sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+        if grouped_by_sort?
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
+          # A DISTINCT applies to the calculated column (count(:col),
+          # sum, average), not only to the records, so it carries over.
+          relation = relation.distinct if distinct_value
           relation.async! if @async
           relation.calculate(operation, column_name)
         else
