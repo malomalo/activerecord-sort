@@ -435,12 +435,9 @@ module ActiveRecord
       #
       # A sort by only singular associations neither groups nor fans out,
       # so Rails' own calculations already give the answer they would
-      # without the sort. That holds for a DISTINCT one too, though its
-      # query groups by the primary key (groups_singular_sort?): Rails
-      # calculates with COUNT(DISTINCT ...), SUM(DISTINCT ...) etc. on a
-      # relation without the DISTINCT, so the grouping isn't added.
+      # without the sort.
       def calculate(operation, column_name)
-        if sorted_by_collection? && group_values == [model.arel_table[model.primary_key]]
+        if grouped_by_sort?
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
           # A DISTINCT applies to the calculated column (count(:col),
           # sum, average), not only to the records, so it carries over.
