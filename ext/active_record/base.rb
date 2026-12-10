@@ -296,15 +296,15 @@ module ActiveRecord
         return false unless sorted_by_relation? && distinct_value
         return false unless group_values == [model.arel_table[model.primary_key]]
 
-        select_values.empty? || select_values.any? { |value| selects_primary_key?(value) }
-      end
+        return true if select_values.empty?
 
-      def selects_primary_key?(value)
         primary_key = model.primary_key
-        if value.is_a?(Arel::Attributes::Attribute)
-          value.relation == model.arel_table && (value.name.to_s == primary_key || value.name.to_s == '*')
-        else
-          [primary_key, '*', "#{model.table_name}.#{primary_key}", "#{model.table_name}.*"].include?(value.to_s.delete('"'))
+        select_values.any? do |value|
+          if value.is_a?(Arel::Attributes::Attribute)
+            value.relation == model.arel_table && (value.name.to_s == primary_key || value.name.to_s == '*')
+          else
+            [primary_key, '*', "#{model.table_name}.#{primary_key}", "#{model.table_name}.*"].include?(value.to_s.delete('"'))
+          end
         end
       end
 
