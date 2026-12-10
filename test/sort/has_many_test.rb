@@ -171,7 +171,9 @@ class HasManySortTest < ActiveSupport::TestCase
   # Only a plain DISTINCT is redundant with the sort's grouping; a
   # DISTINCT ON (arel-extensions) keeps one row per value and must stay.
   test '::sort(:belongs_to_relationship => :column).distinct_on(...).distinct keeps the DISTINCT ON' do
-    unless ActiveRecord::QueryMethods.ancestors.include?(ActiveRecord::DistinctOn)
+    # Rails versions with their own distinct_on (main, after 8.1) raise on
+    # distinct + distinct_on, even while arel-extensions also defines it.
+    if ActiveRecord::Relation::MULTI_VALUE_METHODS.include?(:distinct_on)
       skip "Rails' native distinct_on doesn't combine with distinct"
     end
 
