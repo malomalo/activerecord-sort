@@ -37,8 +37,7 @@ class BelongsToSortTest < ActiveSupport::TestCase
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "addresses".* FROM "addresses"
       LEFT OUTER JOIN "properties" ON "properties"."id" = "addresses"."property_id"
-      GROUP BY "addresses"."id"
-      ORDER BY MAX("properties"."id") DESC
+      ORDER BY "properties"."id" DESC
     SQL
 
     assert_equal [3, 1, 2], query.map(&:name)
@@ -50,8 +49,7 @@ class BelongsToSortTest < ActiveSupport::TestCase
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT DISTINCT ON ( "addresses"."id" ) "addresses".* FROM "addresses"
       LEFT OUTER JOIN "properties" ON "properties"."id" = "addresses"."property_id"
-      GROUP BY "addresses"."id"
-      ORDER BY MAX("properties"."id") DESC
+      ORDER BY "properties"."id" DESC
     SQL
   end
 
@@ -86,8 +84,7 @@ class BelongsToSortTest < ActiveSupport::TestCase
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "addresses".* FROM "addresses"
       LEFT OUTER JOIN "properties" ON "properties"."id" = "addresses"."property_id"
-      GROUP BY "addresses"."id"
-      ORDER BY MIN("properties"."id") ASC NULLS LAST
+      ORDER BY "properties"."id" ASC NULLS LAST
     SQL
 
     assert_equal [2, 1, 3], query.map(&:name)

@@ -54,14 +54,27 @@ Property.sort(id: {asc: :nulls_last}).to_sql
 # => "...ORDER BY properties.id ASC NULLS LAST"
 ```
 
-It can also sort on relations. A relation sort groups by the sorted table's
-primary key — so each record appears once and records with no associated
-rows are still included — and orders by an aggregate of the requested
-column: `MIN` ascending or `MAX` descending, keying each record by the
-member you'd expect to see first in that direction. A record with no
-associated rows has a `NULL` sort key; where `NULL`s land is
-database-dependent, so pass `nulls_first`/`nulls_last` to place those
-records explicitly:
+It can also sort on relations. A sort on a `belongs_to` (or a `has_one
+:through` a chain of them) LEFT JOINs it and orders by the column, since the
+join gives each record at most one row:
+
+```ruby
+Property.sort(landlord: :name).to_sql
+# => "SELECT properties.* FROM properties
+# => "   LEFT OUTER JOIN landlords ON landlords.id = properties.landlord_id
+# => "   ORDER BY landlords.name ASC"
+```
+
+Any other association (`has_many`, `has_and_belongs_to_many`, `has_one`, or a
+`belongs_to` on a column other than the target's primary key) can join several
+rows per record. Its sort groups by the sorted table's primary key — so each
+record appears once and records with no associated rows are still included —
+and orders by an aggregate of the requested column: `MIN` ascending or `MAX`
+descending, keying each record by the member you'd expect to see first in that
+direction. A `belongs_to` column sorted alongside one of these is aggregated
+the same way, since the query is grouped. A record with no associated rows has
+a `NULL` sort key; where `NULL`s land is database-dependent, so pass
+`nulls_first`/`nulls_last` to place those records explicitly:
 
 ```ruby
 Property.sort(addresses: :id).to_sql
@@ -104,6 +117,11 @@ A relation sort is order-only — it never adds or removes records — so
 aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
 `maximum`) are computed over the records themselves, not the sort's
 grouped and joined rows.
+
+A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your
+own multiplies: `Property.joins(:addresses).sort(landlord: :name)` returns a
+property once per address, as `Property.joins(:addresses).order(:name)` would.
+Add `group(:id)` to return each once; the sort then aggregates its column.
 
 Order randomly:
 

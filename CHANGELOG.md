@@ -4,6 +4,29 @@
 
 ### Changed
 
+- A sort by a `belongs_to` association (or a `has_one :through` a chain of
+  them) orders by the column itself and no longer adds a `GROUP BY`. Its
+  join gives at most one row per record, so the `MIN`/`MAX` aggregate and
+  the grouping it needed did nothing but cost:
+  `Property.sort(landlord: :name)` is now
+  `... LEFT OUTER JOIN landlords ON ... ORDER BY landlords.name ASC`.
+  When the query is grouped anyway, by a collection sort or the caller's
+  own `group`, the column is still aggregated, since PostgreSQL requires
+  it. `has_one` sorts are unchanged: nothing limits a `has_one`'s join to
+  one row (one with an `order` scope matches every candidate), so they
+  still group and aggregate. Without the `GROUP BY`:
+  - A join of the caller's that multiplies rows is no longer collapsed.
+    `Property.joins(:addresses).sort(landlord: :name)` returns a property
+    once per address, as `Property.joins(:addresses).order(:name)` does,
+    and `count` counts those rows. Add `group(:id)` to collapse them (the
+    sort then aggregates its column).
+  - Aggregates use Rails' own calculations, so they match the relation
+    without the sort. `count` with a `limit` or `offset` is unchanged, but
+    `sum`, `average`, `minimum` and `maximum` ignore a `limit` or `offset`,
+    as Rails' do for any order, where before they covered only the
+    limited records.
+  - `group(...).count` and other grouped calculations are grouped by the
+    caller's columns alone, rather than by those and the primary key.
 - A relation sort adds its own `LEFT OUTER JOIN` of the association when
   the query is built instead of calling `left_outer_joins`, so the
   association no longer appears in the relation's `joins_values` or
