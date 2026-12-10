@@ -4,43 +4,67 @@
 
 ### Changed
 
-- A relation sort adds its own `LEFT OUTER JOIN` of the association when
-  the query is built instead of calling `left_outer_joins`, so the
-  association no longer appears in the relation's `joins_values` or
-  `left_outer_joins_values`. Code inspecting a relation's joins, such as
-  activerecord-filter deciding whether to reuse a join the caller wrote,
-  now sees only the joins the caller asked for. The sort's associations
-  are listed in `sort_joins_values`, which chaining and `merge` (from a
-  relation on the same model) carry, and which `unscope(:left_outer_joins)`
-  no longer removes.
+- A relation sort orders by a correlated subquery instead of joining the
+  association, grouping by the primary key and ordering by an aggregate:
+
+  ```sql
+  SELECT properties.* FROM properties
+  ORDER BY (SELECT MIN(addresses.name) FROM addresses
+            WHERE addresses.property_id = properties.id) ASC
+  ```
+
+  Records are ranked as before, by `MIN` ascending or `MAX` descending
+  over all of their associated rows, with `NULL` for a record with none.
+  The subquery joins the association the way `joins` does, so its scope,
+  the target's default scope and STI type, a polymorphic type column and
+  each step of a `:through` chain still apply. The query has no `GROUP
+  BY`, and the sort adds nothing to the relation's `joins_values` or
+  `left_outer_joins_values`, so code inspecting a relation's joins, such
+  as activerecord-filter deciding whether to reuse a join the caller
+  wrote, sees only the joins the caller asked for.
 - When the caller also joins the association a relation is sorted by, the
-  sort no longer shares that join: it gets its own, aliased, join and
-  aggregates over every associated row. The caller's join still decides
-  which records are returned, but no longer which rows rank them, so
+  sort no longer uses that join: it ranks each record by all of its
+  associated rows. The caller's join still decides which records are
+  returned, but no longer which rows rank them, so
   `Property.joins(:addresses).where(addresses: {name: [5, 9]}).sort(addresses: :name)`
   returns the same records as before, ordered by each one's smallest
-  address overall rather than its smallest address named 5 or 9. The
-  query has one more join, and the `GROUP BY` collapses the rows the two
-  joins multiply.
-- The sort's joins come after the relation's other joins, including
-  string joins, rather than before them.
+  address overall rather than its smallest address named 5 or 9.
+- Without the `GROUP BY`, a record that a caller's join matches more than
+  once is returned more than once, as with any `joins`.
+  `Property.joins(:addresses).sort(addresses: :name)` returns a property
+  once per address. Filter with a subquery
+  (`where(id: Address.where(...).select(:property_id))`) to get each
+  record once.
+- The sort's tables are no longer joined into the query, so conditions on
+  them, such as `Property.sort(tags: :name).where.not(tags: {id: nil})`,
+  raise unless the caller joins the association.
+- Aggregates on a relation sort are Rails' own; the gem no longer
+  overrides them. `count` is unchanged, including with `limit` and
+  `offset`. `sum`, `average`, `minimum` and `maximum` now ignore `limit`
+  and `offset`, as Rails' do on a relation ordered by a column:
+  `Property.sort(addresses: :id).limit(2).sum(:views)` sums every
+  record's views, not the two the relation loads.
+- A grouped calculation (`Property.sort(tags: :name).group(:name).count`)
+  drops the relation sort from its query, keyed by the group alone. It
+  used to be grouped by the primary key as well.
+- A relation sort's order no longer depends on joins added when the query
+  is built, so its `order_values` can be copied onto another relation of
+  the same model.
 
 ### Fixed
 
 - Aggregates on a relation merged with a relation sort
   (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are
-  computed over the records, as they are on the sorted relation itself.
-  Rails merged the sort's `GROUP BY` but not the tag the aggregate
-  override keyed on, so `count` returned a per-record Hash.
-
+  computed over the records. Rails merged the sort's `GROUP BY` but not
+  the tag the aggregate override keyed on, so `count` returned a
+  per-record Hash. There is no `GROUP BY` to merge any more.
 - Async calculations on a relation sort now return a promise. The
   aggregate override computed the value over the sorted records and
   returned it directly, so `Property.sort(addresses: :id).async_count.value`
   raised `NoMethodError: undefined method 'value' for an instance of
   Integer`, as did `async_sum`, `async_average`, `async_minimum` and
-  `async_maximum`. The query restricting the aggregate to the sorted
-  records now runs asynchronously, as Rails runs its own, and its promise
-  is returned.
+  `async_maximum`. With the override gone, Rails runs them as it does on
+  any relation.
 
 ## [8.1.0] - 2026-10-21
 

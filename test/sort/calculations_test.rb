@@ -61,12 +61,12 @@ class CalculationsSortTest < ActiveSupport::TestCase
   end
 
   test '::sort(:habtm_relationship => :column).where(...).count applies the conditions' do
-    assert_equal 2, Property.sort(tags: {name: :asc}).where.not(tags: {id: nil}).count
+    assert_equal 2, Property.sort(tags: {name: :asc}).where(id: Property.joins(:tags).select(:id)).count
   end
 
-  # Aggregates are computed over the records, not the sort's grouped and
-  # fanned-out rows — multi's two tags don't double its views.
-  test '::sort(:habtm_relationship => :column).sum returns the record total despite the join fan-out' do
+  # The sort joins nothing into the query, so aggregates see each record
+  # once — multi's two tags don't double its views.
+  test '::sort(:habtm_relationship => :column).sum returns the record total' do
     assert_equal 60, Property.sort(tags: {name: :asc}).sum(:views)
   end
 
@@ -78,14 +78,18 @@ class CalculationsSortTest < ActiveSupport::TestCase
     assert_equal 30, query.maximum(:views)
   end
 
-  test '::sort(:habtm_relationship => :column) with an additional group falls through to grouped aggregates' do
-    counts = Property.sort(tags: {name: :asc}).group(:name).count
+  # The sort's subquery is correlated with each record's (ungrouped)
+  # primary key, so a grouped calculation drops it rather than have
+  # PostgreSQL reject it.
+  test '::sort(:habtm_relationship => :column).group(...).count drops the sort' do
+    query = Property.sort(tags: {name: :asc}).group(:name)
 
-    assert_kind_of Hash, counts
+    assert_equal({'multi' => 1, 'single' => 1, 'untagged' => 1}, query.count)
+    assert_equal({'multi' => 10, 'single' => 20, 'untagged' => 30}, query.sum(:views))
   end
 
-  # limit and offset select records, not the sort's fanned-out rows, so
-  # aggregates cover exactly the records the relation loads.
+  # count honors limit and offset as Rails does for any relation, by
+  # counting a subquery that keeps the order.
   test '::sort(:has_many_relationship => :column).limit(...).count counts the limited records' do
     assert_equal 2, Property.sort(addresses: :id).limit(2).count
     assert_equal 2, Property.sort(addresses: :id).limit(2).count(:all)
@@ -97,21 +101,17 @@ class CalculationsSortTest < ActiveSupport::TestCase
     assert_equal 1, Property.sort(addresses: :id).limit(1).offset(1).count
   end
 
-  test '::sort(:has_many_relationship => :column).limit(...) aggregates over the records it loads' do
+  # Other aggregates ignore the limit, as Rails' do for a relation ordered
+  # by a column: a relation sort no longer has an aggregate override of its
+  # own.
+  test '::sort(:has_many_relationship => :column).limit(...) aggregates as Rails does' do
     query = Property.sort(addresses: {id: {asc: :nulls_last}}).limit(2)
+    column_sorted = Property.sort(:id).limit(2)
 
     assert_equal ['multi', 'single'], query.map(&:name)
-    assert_equal 30, query.sum(:views)
-    assert_equal 15, query.average(:views)
-    assert_equal 10, query.minimum(:views)
-    assert_equal 20, query.maximum(:views)
-  end
-
-  test '::sort(:habtm_relationship => {:column => {:asc => :nulls_first}}).limit(...).sum follows the sort order' do
-    query = Property.sort(tags: {name: {asc: :nulls_first}}).limit(1)
-
-    assert_equal ['untagged'], query.map(&:name)
-    assert_equal 30, query.sum(:views)
+    [[:sum, :views], [:average, :views], [:minimum, :views], [:maximum, :views]].each do |operation, column|
+      assert_equal column_sorted.public_send(operation, column), query.public_send(operation, column)
+    end
   end
 
   test '::sort(:has_many_relationship => :column).none.count returns 0' do
@@ -124,7 +124,7 @@ class CalculationsSortTest < ActiveSupport::TestCase
 
     assert_equal 1, query.count
     assert_equal 1, query.limit(2).count
-    assert_equal 10, query.limit(2).sum(:views)
+    assert_equal 10, query.sum(:views)
     assert_equal 0, query.offset(1).count
   end
 
@@ -169,10 +169,10 @@ class CalculationsSortTest < ActiveSupport::TestCase
     connection.singleton_class.send(:remove_method, :select_all)
   end
 
-  # Async calculations return a promise of the same aggregate, and the
-  # query restricting it to the sorted records is run asynchronously, as
-  # Rails runs its own. (No async executor is configured here, so Rails
-  # still runs it in the foreground; what matters is that it's asked to.)
+  # Async calculations return a promise of the same aggregate, run
+  # asynchronously by Rails itself over the records, without the sort.
+  # (No async executor is configured here, so Rails still runs it in the
+  # foreground; what matters is that it's asked to.)
   test '::sort(:has_many_relationship => :column) async calculations return promises of the aggregates' do
     query = Property.sort(addresses: :id)
 
@@ -193,19 +193,14 @@ class CalculationsSortTest < ActiveSupport::TestCase
       assert_equal true, queries[0][1]
       assert_sql(<<-SQL, queries[0][0])
         SELECT #{aggregate} FROM "properties"
-        WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
-        LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-        GROUP BY "properties"."id"
-        ORDER BY MIN("addresses"."id") ASC)
       SQL
     end
   end
 
-  test '::sort(:has_many_relationship => :column).limit(...) async calculations aggregate over the limited records' do
+  test '::sort(:has_many_relationship => :column).limit(...) async_count counts the limited records' do
     query = Property.sort(addresses: {id: {asc: :nulls_last}}).limit(2)
 
     assert_equal 2, query.async_count.value
-    assert_equal 30, query.async_sum(:views).value
   end
 
   test '::sort(:has_many_relationship => :column).none async calculations return promises of 0' do
@@ -213,12 +208,14 @@ class CalculationsSortTest < ActiveSupport::TestCase
     assert_equal 0, Property.sort(addresses: :id).none.async_sum(:views).value
   end
 
-  test '::sort(:has_many_relationship => :column) with an additional group falls through to async grouped aggregates' do
-    assert_kind_of Hash, Property.sort(addresses: :id).group(:name).async_count.value
+  test '::sort(:has_many_relationship => :column).group(...).async_count drops the sort' do
+    promise = Property.sort(addresses: :id).group(:name).async_count
+
+    assert promise.is_a?(ActiveRecord::Promise)
+    assert_equal({'multi' => 1, 'single' => 1, 'untagged' => 1}, promise.value)
   end
 
-  # async_pluck, async_pick and async_ids don't go through calculate, so
-  # the override never sees them; they still work on the sorted relation.
+  # async_pluck, async_pick and async_ids keep the sort.
   test '::sort(:has_many_relationship => :column) async_pluck, async_pick and async_ids follow the sort' do
     query = Property.sort(addresses: {id: {asc: :nulls_last}})
 

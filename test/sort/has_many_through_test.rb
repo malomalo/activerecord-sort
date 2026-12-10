@@ -43,10 +43,9 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("tenants"."name") ASC
+      ORDER BY (SELECT MIN("tenants"."name") FROM "leases"
+        INNER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+        WHERE "leases"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['multi', 'single', 'vacant'], query.map(&:name)
@@ -57,10 +56,9 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("tenants"."name") DESC
+      ORDER BY (SELECT MAX("tenants"."name") FROM "leases"
+        INNER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+        WHERE "leases"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['vacant', 'multi', 'single'], query.map(&:name)
@@ -71,10 +69,9 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("tenants"."name") DESC NULLS LAST
+      ORDER BY (SELECT MAX("tenants"."name") FROM "leases"
+        INNER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+        WHERE "leases"."property_id" = "properties"."id") DESC NULLS LAST
     SQL
 
     assert_equal ['multi', 'single', 'vacant'], query.map(&:name)

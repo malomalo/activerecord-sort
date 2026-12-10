@@ -38,10 +38,9 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC
+      ORDER BY (SELECT MIN("tags"."name") FROM "properties_tags"
+        INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "properties_tags"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['multi', 'single', 'untagged'], query.map(&:name)
@@ -52,10 +51,9 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("tags"."name") DESC
+      ORDER BY (SELECT MAX("tags"."name") FROM "properties_tags"
+        INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "properties_tags"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['untagged', 'multi', 'single'], query.map(&:name)
@@ -66,10 +64,9 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("tags"."name") DESC NULLS LAST
+      ORDER BY (SELECT MAX("tags"."name") FROM "properties_tags"
+        INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "properties_tags"."property_id" = "properties"."id") DESC NULLS LAST
     SQL
 
     assert_equal ['multi', 'single', 'untagged'], query.map(&:name)
@@ -87,9 +84,8 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
     end
   end
 
-  # pluck/ids replace the select list — the ORDER BY references the
-  # aggregate expression directly (nothing in the select list), so the
-  # sort survives that.
+  # pluck/ids replace the select list — the ORDER BY is the subquery
+  # itself (nothing in the select list), so the sort survives that.
   test '::sort(:habtm_relationship => :column) keeps the sort when the select list is replaced (pluck, ids)' do
     expected_ids = ['multi', 'single', 'untagged'].map { |name| Property.find_by!(name: name).id }
 

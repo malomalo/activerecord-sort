@@ -34,9 +34,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC
+      ORDER BY (SELECT MIN("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['zebra', 'acorn', 'deedless'], query.map(&:name)
@@ -47,9 +46,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("deeds"."name") DESC
+      ORDER BY (SELECT MAX("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['deedless', 'acorn', 'zebra'], query.map(&:name)
@@ -60,9 +58,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC NULLS FIRST
+      ORDER BY (SELECT MIN("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC NULLS FIRST
     SQL
 
     assert_equal ['deedless', 'zebra', 'acorn'], query.map(&:name)
@@ -73,9 +70,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("deeds"."name") DESC NULLS LAST
+      ORDER BY (SELECT MAX("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") DESC NULLS LAST
     SQL
 
     assert_equal ['acorn', 'zebra', 'deedless'], query.map(&:name)
@@ -86,9 +82,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC
+      ORDER BY (SELECT MIN("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['zebra', 'acorn', 'deedless'], query.map(&:name)
@@ -105,9 +100,10 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC, MAX("deeds"."property_id") DESC
+      ORDER BY (SELECT MIN("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC,
+      (SELECT MAX("deeds"."property_id") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['zebra', 'acorn', 'deedless'], query.map(&:name)
@@ -120,9 +116,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC NULLS LAST
+      ORDER BY (SELECT MIN("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC NULLS LAST
     SQL
 
     assert_equal ['zebra', 'acorn', 'deedless'], query.map(&:name)
@@ -133,9 +128,8 @@ class HasOneSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."property_id") ASC
+      ORDER BY (SELECT MIN("deeds"."property_id") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['zebra', 'acorn', 'deedless'], query.map(&:name)

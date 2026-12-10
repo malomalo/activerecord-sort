@@ -98,19 +98,18 @@ class MixedSortTest < ActiveSupport::TestCase
     assert_equal ['zebra', 'acorn'], names
   end
 
-  # Chained sorts accumulate ORDER BY entries but share a single GROUP BY:
-  # each relation sort adds the primary-key grouping only if it isn't
-  # already present, so repeated grouping collapses to one entry.
-  test '::sort(...).sort(...) chained sorts share one GROUP BY' do
+  # Chained sorts accumulate ORDER BY entries, one subquery each, and add
+  # no GROUP BY.
+  test '::sort(...).sort(...) chained sorts each add a subquery' do
     query = Property.sort(tags: {name: :asc}).sort(deed: {name: :desc})
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC, MAX("deeds"."name") DESC
+      ORDER BY (SELECT MIN("tags"."name") FROM "properties_tags"
+        INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "properties_tags"."property_id" = "properties"."id") ASC,
+      (SELECT MAX("deeds"."name") FROM "deeds"
+        WHERE "deeds"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['zebra', 'acorn'], query.map(&:name)
@@ -121,10 +120,9 @@ class MixedSortTest < ActiveSupport::TestCase
     assert_equal ['acorn', 'zebra'], names
   end
 
-  # Two relation sorts each append a GROUP BY on the primary key; they
-  # collapse to one, so the aggregate override still sees group_values ==
-  # [pk] and count returns the record count (2) rather than a per-group
-  # Hash or a total inflated by the tag/address join fan-out.
+  # The sorts' subqueries don't join anything into the outer query, so
+  # count sees each record once rather than a total inflated by the
+  # tag/address fan-out.
   test '::sort mixing multiple relations counts each record once' do
     assert_equal 2, Property.sort(tags: {name: :asc}, addresses: {name: :asc}).count
   end

@@ -1,10 +1,10 @@
 require 'test_helper'
 
-# A relation sort adds its own LEFT OUTER JOIN of the association, kept out
-# of the relation's joins_values and left_outer_joins_values. Code that
-# inspects a relation's joins sees only the ones the caller asked for, and
-# the sort aggregates over every associated row even when the caller joined
-# (and filtered) the same association.
+# A relation sort orders by a correlated subquery and joins nothing into the
+# outer query, so the relation's joins_values and left_outer_joins_values
+# hold only the joins the caller asked for, and the sort aggregates over
+# every associated row even when the caller joined (and filtered) the same
+# association.
 class SortJoinTest < ActiveSupport::TestCase
 
   schema do
@@ -54,19 +54,17 @@ class SortJoinTest < ActiveSupport::TestCase
     b.tags = [Tag.create!(name: 'Mall')]
   end
 
-  test '::sort(:has_many_relationship => :column) keeps its join out of joins_values and left_outer_joins_values' do
+  test '::sort(:has_many_relationship => :column) adds nothing to joins_values or left_outer_joins_values' do
     query = Property.sort(addresses: :name)
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."name") ASC
+      ORDER BY (SELECT MIN("addresses"."name") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal [], query.joins_values
     assert_equal [], query.left_outer_joins_values
-    assert_equal [:addresses], query.sort_joins_values
     assert_equal ['a', 'b', 'c'], query.map(&:name)
   end
 
@@ -75,11 +73,10 @@ class SortJoinTest < ActiveSupport::TestCase
 
     assert_equal [:addresses], query.joins_values
     assert_equal [:tags], query.left_outer_joins_values
-    assert_equal [:addresses, :tags], query.sort_joins_values
   end
 
   # The caller's INNER JOIN still decides which records are returned; the
-  # sort's own join ranks them by all their addresses, not just the ones
+  # sort's subquery ranks them by all their addresses, not just the ones
   # the caller's condition matched.
   test '::joins(:has_many_relationship).where(...).sort(:has_many_relationship => :column) sorts over every associated row' do
     query = Property.joins(:addresses).where(addresses: {name: [5, 9]}).sort(addresses: :name)
@@ -87,10 +84,9 @@ class SortJoinTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties"."id"
       WHERE "addresses"."name" IN (5, 9)
-      GROUP BY "properties"."id"
-      ORDER BY MIN("addresses_properties"."name") ASC
+      ORDER BY (SELECT MIN("addresses"."name") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
@@ -104,10 +100,9 @@ class SortJoinTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties"."id"
       WHERE "addresses"."name" IN (5, 9)
-      GROUP BY "properties"."id"
-      ORDER BY MIN("addresses_properties"."name") ASC
+      ORDER BY (SELECT MIN("addresses"."name") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
@@ -121,39 +116,35 @@ class SortJoinTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
       INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "properties_tags" "sortjointest_properties_tags_properties_join" ON "sortjointest_properties_tags_properties_join"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" "tags_properties" ON "tags_properties"."id" = "sortjointest_properties_tags_properties_join"."tag_id"
       WHERE "tags"."name" IN ('Mall', 'Zoo')
-      GROUP BY "properties"."id"
-      ORDER BY MIN("tags_properties"."name") ASC
+      ORDER BY (SELECT MIN("tags"."name") FROM "properties_tags"
+        INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "properties_tags"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
     assert_equal 2, query.count
   end
 
-  test '::sort(:has_many_relationship => :column) keeps its join through chaining' do
+  test '::sort(:has_many_relationship => :column) survives chaining' do
     query = Property.sort(addresses: :name).where(name: ['a', 'b', 'c']).limit(10).reverse_order
 
-    assert_equal [:addresses], query.sort_joins_values
-    assert_equal [:addresses], query.except(:order).sort_joins_values
     assert_equal ['c', 'b', 'a'], query.map(&:name)
+    assert_equal ['a', 'b', 'c'], query.except(:order).order(:name).map(&:name)
     assert_equal 3, query.count
   end
 
-  test '::merge(::sort(:has_many_relationship => :column)) keeps the sort\'s join' do
+  test '::merge(::sort(:has_many_relationship => :column)) keeps the sort' do
     query = Property.where(name: ['a', 'b']).merge(Property.sort(addresses: {name: :desc}))
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
       WHERE "properties"."name" IN ('a', 'b')
-      GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."name") DESC
+      ORDER BY (SELECT MAX("addresses"."name") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal [], query.left_outer_joins_values
-    assert_equal [:addresses], query.sort_joins_values
     assert_equal ['a', 'b'], query.map(&:name)
     assert_equal 2, query.count
   end
@@ -164,6 +155,15 @@ class SortJoinTest < ActiveSupport::TestCase
     assert_equal [:addresses], query.joins_values
     assert_equal ['a', 'b'], query.map(&:name)
     assert_equal 2, query.count
+  end
+
+  # Nothing groups the rows any more, so a caller's join that matches a
+  # record more than once repeats it, as any join does. (It used to be
+  # collapsed by the sort's GROUP BY.) A filter written as a semi-join,
+  # where(id: ...), returns each record once.
+  test '::joins(:has_many_relationship).sort(...) repeats a record the caller\'s join matches twice' do
+    assert_equal ['a', 'a', 'b'], Property.joins(:addresses).sort(addresses: :name).map(&:name)
+    assert_equal ['a', 'b'], Property.where(id: Address.select(:property_id)).sort(addresses: :name).map(&:name)
   end
 
 end

@@ -54,56 +54,64 @@ Property.sort(id: {asc: :nulls_last}).to_sql
 # => "...ORDER BY properties.id ASC NULLS LAST"
 ```
 
-It can also sort on relations. A relation sort groups by the sorted table's
-primary key — so each record appears once and records with no associated
-rows are still included — and orders by an aggregate of the requested
-column: `MIN` ascending or `MAX` descending, keying each record by the
-member you'd expect to see first in that direction. A record with no
-associated rows has a `NULL` sort key; where `NULL`s land is
-database-dependent, so pass `nulls_first`/`nulls_last` to place those
-records explicitly:
+It can also sort on relations. A relation sort orders by a correlated subquery
+that aggregates the requested column over each record's associated rows: `MIN`
+ascending or `MAX` descending, keying each record by the member you'd expect to
+see first in that direction. It joins nothing into the query, so each record
+still appears once and records with no associated rows are still included. A
+record with no associated rows has a `NULL` sort key; where `NULL`s land is
+database-dependent, so pass `nulls_first`/`nulls_last` to place those records
+explicitly:
 
 ```ruby
 Property.sort(addresses: :id).to_sql
 # => "SELECT properties.* FROM properties
-# => "   LEFT OUTER JOIN addresses ON addresses.property_id = properties.id
-# => "   GROUP BY properties.id
-# => "   ORDER BY MIN(addresses.id) ASC"
+# => "   ORDER BY (SELECT MIN(addresses.id) FROM addresses
+# => "     WHERE addresses.property_id = properties.id) ASC"
 
 Property.sort(addresses: {id: :desc}).to_sql
-# => "...ORDER BY MAX(addresses.id) DESC"
+# => "...ORDER BY (SELECT MAX(addresses.id) FROM addresses WHERE ...) DESC"
 
 Property.sort(addresses: {id: {asc: :nulls_first}}).to_sql
-# => "...ORDER BY MIN(addresses.id) ASC NULLS FIRST"
+# => "...ORDER BY (SELECT MIN(addresses.id) FROM addresses WHERE ...) ASC NULLS FIRST"
 
 Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 # => "SELECT properties.* FROM properties
-# => "   LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
-# => "   LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
-# => "   GROUP BY properties.id
-# => "   ORDER BY MIN(tags.name) ASC"
+# => "   ORDER BY (SELECT MIN(tags.name) FROM properties_tags
+# => "     INNER JOIN tags ON tags.id = properties_tags.tag_id
+# => "     WHERE properties_tags.property_id = properties.id) ASC"
 ```
 
-The sort adds its join itself when the query is built, so it isn't listed in
-the relation's `joins_values` or `left_outer_joins_values`, which keep only the
-joins you asked for. If you join the same association yourself, the sort still
-uses a join of its own, aliased, and ranks each record by all of its associated
-rows; your join only decides which records are returned:
+The subquery joins the association the way `joins` would, so the
+association's scope, the target's default scope and STI type, a polymorphic
+type column and each step of a `:through` chain all apply.
+
+Because the sort adds no joins, the relation's `joins_values` and
+`left_outer_joins_values` keep only the joins you asked for. If you join or
+filter the same association yourself, the sort still ranks each record by all
+of its associated rows; your join only decides which records are returned:
 
 ```ruby
 Property.joins(:addresses).where(addresses: {name: 'x'}).sort(addresses: :id).to_sql
 # => "SELECT properties.* FROM properties
 # => "   INNER JOIN addresses ON addresses.property_id = properties.id
-# => "   LEFT OUTER JOIN addresses addresses_properties ON addresses_properties.property_id = properties.id
 # => "   WHERE addresses.name = 'x'
-# => "   GROUP BY properties.id
-# => "   ORDER BY MIN(addresses_properties.id) ASC"
+# => "   ORDER BY (SELECT MIN(addresses.id) FROM addresses
+# => "     WHERE addresses.property_id = properties.id) ASC"
 ```
 
-A relation sort is order-only — it never adds or removes records — so
-aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
-`maximum`) are computed over the records themselves, not the sort's
-grouped and joined rows.
+As with any `joins`, a record your join matches more than once is returned
+more than once; filter with a subquery (`where(id: Address.where(...).select(:property_id))`)
+to get each record once. `distinct` can't be used with a relation sort, since
+PostgreSQL requires the `ORDER BY` expressions of a `SELECT DISTINCT` to be in
+its select list.
+
+The subquery runs once for each record the database has to rank, so an index
+on the association's foreign key and the sorted column, such as
+`addresses(property_id, id)`, lets each one be answered from the index.
+
+Aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
+`maximum`) are Rails' own: the sort doesn't change which rows they see.
 
 Order randomly:
 

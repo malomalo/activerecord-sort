@@ -37,9 +37,8 @@ class HasManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."id") ASC
+      ORDER BY (SELECT MIN("addresses"."id") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC
     SQL
 
     assert_equal ['multi', 'single', 'empty'], query.map(&:name)
@@ -50,9 +49,8 @@ class HasManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."id") DESC
+      ORDER BY (SELECT MAX("addresses"."id") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") DESC
     SQL
 
     assert_equal ['empty', 'single', 'multi'], query.map(&:name)
@@ -63,9 +61,8 @@ class HasManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."id") ASC NULLS FIRST
+      ORDER BY (SELECT MIN("addresses"."id") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC NULLS FIRST
     SQL
 
     assert_equal ['empty', 'multi', 'single'], query.map(&:name)
@@ -76,9 +73,8 @@ class HasManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."id") DESC NULLS LAST
+      ORDER BY (SELECT MAX("addresses"."id") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") DESC NULLS LAST
     SQL
 
     assert_equal ['single', 'multi', 'empty'], query.map(&:name)
@@ -118,8 +114,8 @@ class HasManySortTest < ActiveSupport::TestCase
   test '::sort(:has_many_relationship => {:column => {:asc => nil}})' do
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), Property.sort(addresses: {id: {asc: nil}}).to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      GROUP BY "properties"."id" ORDER BY MIN("addresses"."id") ASC
+      ORDER BY (SELECT MIN("addresses"."id") FROM "addresses"
+        WHERE "addresses"."property_id" = "properties"."id") ASC
     SQL
   end
 
