@@ -154,9 +154,10 @@ class HasManySortTest < ActiveSupport::TestCase
     assert_equal 3, Property.sort(addresses: :name).select('"properties".*').distinct.load.size
   end
 
-  # The sort's calculation override computes over the sorted records' ids;
-  # it must keep the DISTINCT, which applies to the calculated column, not
-  # just to the records. multi's two addresses share a property_id.
+  # A DISTINCT applies to the calculated column, not just to the records.
+  # multi's two addresses share a property_id. A DISTINCT belongs_to sort
+  # groups by the primary key, so these go through the calculation
+  # override; the collection-sort test below covers a collection sort.
   test '::sort(:belongs_to_relationship => :column).distinct calculations keep the DISTINCT' do
     sorted = Address.sort(property: :name).distinct
 
@@ -168,8 +169,10 @@ class HasManySortTest < ActiveSupport::TestCase
     assert_equal 3, sorted.count
   end
 
-  # Only a plain DISTINCT is redundant with the sort's grouping; a
-  # DISTINCT ON (arel-extensions) keeps one row per value and must stay.
+  # A DISTINCT ON (arel-extensions) keeps one row per value and must stay.
+  # A DISTINCT belongs_to sort groups by the primary key, so this checks
+  # only a plain DISTINCT is dropped; the collection-sort test below covers
+  # a collection sort.
   test '::sort(:belongs_to_relationship => :column).distinct_on(...).distinct keeps the DISTINCT ON' do
     # Rails versions with their own distinct_on (main, after 8.1) raise on
     # distinct + distinct_on, even while arel-extensions also defines it.
@@ -181,6 +184,33 @@ class HasManySortTest < ActiveSupport::TestCase
 
     assert_match(/\ASELECT DISTINCT ON \( "addresses"."property_id" \)/, query.to_sql)
     assert_equal 2, query.load.size
+  end
+
+  # A collection sort groups by the primary key, so its calculations go
+  # through the override, which must keep the DISTINCT on the calculated
+  # column. A second property named single makes the names repeat.
+  test '::sort(:has_many_relationship => :column).distinct calculations keep the DISTINCT' do
+    Property.create!(name: 'single')
+    sorted = Property.sort(addresses: :name).distinct
+
+    assert_equal 3, sorted.count(:name)
+    assert_equal Property.distinct.count(:name), sorted.count(:name)
+    assert_equal 3, sorted.async_count(:name).value
+    assert_equal 4, sorted.count
+  end
+
+  # Only a plain DISTINCT is redundant with a collection sort's grouping; a
+  # DISTINCT ON keeps one row per value and must stay.
+  test '::sort(:has_many_relationship => :column).distinct_on(...).distinct keeps the DISTINCT ON' do
+    if ActiveRecord::Relation::MULTI_VALUE_METHODS.include?(:distinct_on)
+      skip "Rails' native distinct_on doesn't combine with distinct"
+    end
+
+    Property.create!(name: 'single')
+    query = Property.order(:name).sort(addresses: :name).distinct_on(:name).distinct
+
+    assert_match(/\ASELECT DISTINCT ON \( "properties"."name" \)/, query.to_sql)
+    assert_equal ['empty', 'multi', 'single'], query.map(&:name)
   end
 
   test '::sort(:has_many_relationship => :column).pluck(:name).distinct raises' do

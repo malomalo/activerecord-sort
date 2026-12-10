@@ -4,6 +4,43 @@
 
 ### Changed
 
+- A sort by a `belongs_to` association (or a `has_one :through` a chain of
+  them) orders by the column itself and no longer adds a `GROUP BY`. Its
+  join gives at most one row per record, so the `MIN`/`MAX` aggregate and
+  the grouping it needed did nothing but cost:
+  `Property.sort(landlord: :name)` is now
+  `... LEFT OUTER JOIN landlords ON ... ORDER BY landlords.name ASC`.
+  When the query is grouped anyway, by a collection sort or the caller's
+  own `group`, the column is still aggregated, since PostgreSQL requires
+  it. `has_one` sorts are unchanged: nothing limits a `has_one`'s join to
+  one row (one with an `order` scope matches every candidate), so they
+  still group and aggregate. Without the `GROUP BY`:
+  - A join of the caller's that multiplies rows is no longer collapsed.
+    `Property.joins(:addresses).sort(landlord: :name)` returns a property
+    once per address, as `Property.joins(:addresses).order(:name)` does,
+    and `count` counts those rows. Add `group(:id)` to collapse them (the
+    sort then aggregates its column).
+  - `count` uses Rails' own calculation, which no longer goes through the
+    sort's grouped subquery (`Photo.sort(account: :name).count` on 1M rows:
+    about 5.2s before, 23ms after). It still counts a page (`limit`,
+    `offset`) and a `DISTINCT` relation correctly. The other calculations
+    (`sum`, `average`, `minimum`, `maximum`, `count(:col)`) also use Rails'
+    own unless the relation is `DISTINCT` or paged; then they still go
+    through the sort's override, so a page's `sum` is that page's records'
+    and a `DISTINCT` relation's is over its distinct records, as before.
+    (Rails' own would put the `LIMIT`/`OFFSET` on the one-row aggregate:
+    the whole table's total, or `0`/`nil` with an offset.)
+  - `group(...).count` and other grouped calculations are grouped by the
+    caller's columns alone, rather than by those and the primary key.
+  - A `DISTINCT` relation sorted by `belongs_to` associations only still
+    groups by the primary key and aggregates the sort column, as before,
+    so the `DISTINCT` fix below applies to it too:
+    `Address.sort(property: {id: :desc}).distinct` is
+    `SELECT addresses.* ... GROUP BY addresses.id ORDER BY MAX(properties.id) DESC`.
+    PostgreSQL rejects the bare sort column under `SELECT DISTINCT`, and
+    the `DISTINCT` can't simply be dropped, since a join of the caller's
+    may repeat rows; grouping keeps one row per record, as the `DISTINCT`
+    would.
 - A relation sort adds its own `LEFT OUTER JOIN` of the association when
   the query is built instead of calling `left_outer_joins`, so the
   association no longer appears in the relation's `joins_values` or

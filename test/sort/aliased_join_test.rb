@@ -108,8 +108,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
       LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("managers_properties"."name") ASC, "properties"."name" ASC
+      ORDER BY "managers_properties"."name" ASC, "properties"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -122,8 +121,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
       LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("landlords"."name") ASC, MAX("managers_properties"."name") DESC
+      ORDER BY "landlords"."name" ASC, "managers_properties"."name" DESC
     SQL
 
     assert_equal ['one', 'three', 'two'], query.map(&:name)
@@ -138,8 +136,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
       LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("landlords"."name") ASC, MIN("landlords_properties"."name") ASC
+      ORDER BY "landlords"."name" ASC, "landlords_properties"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -153,8 +150,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
       LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      GROUP BY "properties"."id"
-      ORDER BY MAX("managers_properties"."name") DESC, "properties"."name" ASC
+      ORDER BY "managers_properties"."name" DESC, "properties"."name" ASC
     SQL
 
     assert_equal ['one', 'three', 'two'], query.map(&:name)
@@ -169,8 +165,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN landlords ON landlords.id = properties.manager_id
       LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("landlords_properties"."name") ASC, "properties"."name" DESC
+      ORDER BY "landlords_properties"."name" ASC, "properties"."name" DESC
     SQL
 
     assert_equal ['three', 'one', 'two'], query.map(&:name)
@@ -185,8 +180,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
       LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("managers_properties"."name") ASC, MAX("managers_properties"."name") DESC, "properties"."name" ASC
+      ORDER BY "managers_properties"."name" ASC, "managers_properties"."name" DESC, "properties"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -264,8 +258,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
-      GROUP BY "properties"."id"
-      ORDER BY MIN("landlords"."name") ASC
+      ORDER BY "landlords"."name" ASC
     SQL
   end
 
