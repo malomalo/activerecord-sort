@@ -30,7 +30,7 @@
 - A relation sort now works on a `DISTINCT` relation. It groups by the
   primary key and orders by an aggregate, which PostgreSQL rejects under
   `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),
-  so `Library.filter(markets: ...).sort(markets: { name: :desc }).distinct`
+  so `Property.joins(:addresses).where(addresses: { name: [1, 2] }).sort(addresses: { name: :desc }).distinct`
   raised. The grouping already makes each record one row, so the
   `DISTINCT` is dropped from the query when the select list includes the
   primary key (the default). A select list without it, such as
