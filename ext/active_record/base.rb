@@ -223,11 +223,6 @@ module ActiveRecord
       resource
     end
 
-    # Whether the relation has a relation sort.
-    def sorted_by_relation?
-      !sort_joins_values.empty?
-    end
-
     # Whether the relation sorts by an association that can join more than
     # one row per record, the sorts that group by the primary key and
     # that the aggregate override below keys on.
@@ -258,7 +253,7 @@ module ActiveRecord
     # caller's own join may repeat rows. Grouping keeps one row per record,
     # as the DISTINCT would, and lets it be dropped as for a collection sort.
     def groups_singular_sort?
-      distinct_value && sorted_by_relation? && !sorted_by_collection? && group_values.empty?
+      distinct_value && sort_joins_values.any? && !sorted_by_collection? && group_values.empty?
     end
 
     # Whether the relation is grouped by the sort's primary key alone (no
@@ -468,7 +463,7 @@ module ActiveRecord
       # override when the relation is DISTINCT or paged.
       def sort_calculation_override?(operation, column_name)
         return grouped_by_sort? if sorted_by_collection?
-        return false unless sorted_by_relation? && group_values.empty?
+        return false unless sort_joins_values.any? && group_values.empty?
         return false if operation.to_s == 'count' && (column_name.nil? || column_name.to_s == 'all')
 
         distinct_value || !limit_value.nil? || !offset_value.nil?
