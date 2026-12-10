@@ -257,8 +257,7 @@ module ActiveRecord
 
         @sort_join_dependencies = []
         arel = super
-        join_dependencies = @sort_join_dependencies
-        arel.ast.orders.map! { |order| resolve_sort_joins(order, join_dependencies) }
+        arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
         arel
       ensure
         @sort_join_dependencies = nil
