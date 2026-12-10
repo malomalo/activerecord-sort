@@ -118,6 +118,23 @@ aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
 `maximum`) are computed over the records themselves, not the sort's
 grouped and joined rows.
 
+`count` (and `count(:all)`, `async_count`) doesn't need the sort at all, so
+it's counted without the sort's joins, `GROUP BY` and `ORDER BY`. The sorted
+relation loads each record once, so if you join something that can repeat a
+record, the count is of distinct records:
+
+```ruby
+Property.sort(tags: :name).count
+# => "SELECT COUNT(*) FROM properties"
+
+Property.joins(:addresses).sort(tags: :name).count
+# => "SELECT COUNT(DISTINCT properties.id) FROM properties
+# => "   INNER JOIN addresses ON addresses.property_id = properties.id"
+```
+
+A condition on a table only the sort joins (`where.not(tags: {id: nil})`)
+keeps the sort's joins in the count.
+
 A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your
 own multiplies: `Property.joins(:addresses).sort(landlord: :name)` returns a
 property once per address, as `Property.joins(:addresses).order(:name)` would.

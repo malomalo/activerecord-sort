@@ -4,6 +4,33 @@
 
 ### Changed
 
+- `count`, `count(:all)` and `async_count` on a relation sorted by a
+  collection (a `has_many`, `has_and_belongs_to_many`, `has_many :through`
+  or `has_one`) no longer go through the sort. The order doesn't change
+  how many records there are, so the count is Rails' own on the relation
+  without the sort's joins, `GROUP BY` and `ORDER BY`:
+  `Account.sort(tags: :name).count` is `SELECT COUNT(*) FROM accounts`
+  instead of `SELECT COUNT(*) FROM accounts WHERE accounts.id IN (SELECT
+  accounts.id ... LEFT OUTER JOIN tags ... GROUP BY accounts.id ORDER BY
+  MIN(tags.name) ASC)` (100k accounts, 500k `accounts_tags` rows: 369.135 ms
+  before, 5.707 ms after, median `EXPLAIN ANALYZE` execution time).
+  The results are the same:
+  - The sorted relation loads each record once, so with a join of the
+    caller's (`joins`, `left_outer_joins`, an eager load, or a `from`) it
+    counts `DISTINCT` primary keys:
+    `Account.joins(:photos).sort(tags: :name).count` is
+    `SELECT COUNT(DISTINCT accounts.id) FROM accounts INNER JOIN photos ...`.
+  - A page (`limit`, `offset`) is counted over the window without the
+    order, of distinct records when there's a join of the caller's:
+    `SELECT COUNT(*) FROM (SELECT 1 FROM accounts LIMIT 25 OFFSET 50)`.
+  - A condition that refers to a table only the sort joins
+    (`where.not(tags: {id: nil})`, or a SQL string mentioning `tags` or
+    one of its columns) keeps the sort's joins, still without the
+    `GROUP BY` and `ORDER BY`, and counts `DISTINCT` primary keys.
+  - A relation with a `having`, a `lock`, a `distinct_on`, or the caller's
+    own `group` is counted as before. So are `count(:column)`, `sum`,
+    `average`, `minimum` and `maximum`, which depend on which records a
+    page holds.
 - A sort by a `belongs_to` association (or a `has_one :through` a chain of
   them) orders by the column itself and no longer adds a `GROUP BY`. Its
   join gives at most one row per record, so the `MIN`/`MAX` aggregate and
