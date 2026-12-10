@@ -144,72 +144,59 @@ module ActiveRecord
     # select untouched, and means loaded records carry exactly their own
     # attributes (a selected join column would overwrite a same-named
     # attribute on the base table).
+    #
+    # LEFT JOIN the association and order by the requested column. An
+    # association whose join gives at most one row per record (see
+    # #sort_join_singular?) is ordered by the column itself:
+    #
+    #   SELECT properties.*
+    #   FROM properties
+    #   LEFT JOIN landlords ON landlords.id = properties.landlord_id
+    #   ORDER BY landlords.name ASC
+    #
+    # Any other association can join several rows per record, so the
+    # sort groups by this table's primary key — so rows don't fan /
+    # duplicate and records with an empty collection still appear — and
+    # orders by an aggregate of the requested column:
+    #
+    #   SELECT properties.*
+    #   FROM properties
+    #   LEFT JOIN properties_tags ON properties_tags.property_id = properties.id
+    #   LEFT JOIN tags ON tags.id = properties_tags.tag_id
+    #   GROUP BY properties.id
+    #   ORDER BY MIN(tags.name) ASC
+    #
+    # Ascending keys each record by its smallest member (MIN), descending
+    # by its largest (MAX) — the member you'd expect to see first in that
+    # direction. Toggling asc/desc therefore re-keys multi-value records
+    # rather than strictly reversing the list.
+    #
+    # A key that is an association of the association's model, rather
+    # than a column, sorts through it, to any depth:
+    #
+    #   Account.sort(property: {landlord: {id: :asc}})
+    #
+    # joins properties, then the property's landlord, and orders by the
+    # landlord's id. The path decides as one association would: ordered by
+    # the column itself if every step is singular, grouped and aggregated
+    # if any step can join several rows.
     def sort_for_relation(relation, options)
       resource = self
-      relation = reflect_on_association(relation)
-      options = [options] if !options.is_a?(Array)
-      singular = sort_join_singular?(relation)
+      paths = []
 
-      # LEFT JOIN the association and order by the requested column. An
-      # association whose join gives at most one row per record (see
-      # #sort_join_singular?) is ordered by the column itself:
-      #
-      #   SELECT properties.*
-      #   FROM properties
-      #   LEFT JOIN landlords ON landlords.id = properties.landlord_id
-      #   ORDER BY landlords.name ASC
-      #
-      # Any other association can join several rows per record, so the
-      # sort groups by this table's primary key — so rows don't fan /
-      # duplicate and records with an empty collection still appear — and
-      # orders by an aggregate of the requested column:
-      #
-      #   SELECT properties.*
-      #   FROM properties
-      #   LEFT JOIN properties_tags ON properties_tags.property_id = properties.id
-      #   LEFT JOIN tags ON tags.id = properties_tags.tag_id
-      #   GROUP BY properties.id
-      #   ORDER BY MIN(tags.name) ASC
-      #
-      # Ascending keys each record by its smallest member (MIN), descending
-      # by its largest (MAX) — the member you'd expect to see first in that
-      # direction. Toggling asc/desc therefore re-keys multi-value records
-      # rather than strictly reversing the list.
-      options.each do |order|
-        Array(order).each do |column_name, column_options|
-          if !relation.klass.column_names.include?(column_name.to_s)
-            raise InvalidSort.new("Unknown column #{column_name}")
-          end
-
-          # A collection (has_many / has_and_belongs_to_many) wraps the
-          # attribute in an Arel::Attributes::Relation so the aggregate
-          # references the joined table correctly; a singular association
-          # (belongs_to / has_one) uses the plain attribute. Either way the
-          # attribute is a JoinedAttribute, pointed at the table (or alias)
-          # the association's join actually uses once the query is built.
-          column = JoinedAttribute.new(relation, column_name)
-          column = Arel::Attributes::Relation.new(column, relation.name) if relation.collection?
-
-          direction, nulls = sort_direction_and_nulls(column_options)
-
-          # A singular column is left bare; if the query turns out to be
-          # grouped, JoinAliases aggregates it when the query is built.
-          order = if direction == 'desc'
-            Arel::Nodes::Descending.new(singular ? column : column.maximum, nulls)
-          elsif direction == 'asc'
-            Arel::Nodes::Ascending.new(singular ? column : column.minimum, nulls)
-          else
-            raise InvalidSort.new("Unknown ordering #{direction}")
-          end
-
-          resource = resource.order(order)
-        end
+      sort_relation_orders([reflect_on_association(relation)], options, paths) do |order|
+        resource = resource.order(order)
       end
 
-      # The sort's own LEFT OUTER JOIN, added when the query is built.
+      # The sort's own LEFT OUTER JOINs, added when the query is built:
+      # one per path that doesn't continue into another, as a nested Hash
+      # ({property: :landlord}) for a path through more than one
+      # association. Rails' JoinDependency merges the paths' shared steps
+      # into one join.
       resource = resource.spawn
-      resource.sort_joins_values |= [relation.name]
-      return resource if singular
+      resource.sort_joins_values |= paths.reject { |path| paths.any? { |other| other.size > path.size && other.first(path.size) == path } }
+        .map { |path| path.map(&:name).reverse.inject { |nested, name| {name => nested} } }
+      return resource if paths.all? { |path| sort_path_singular?(path) }
 
       # Group by the primary key so the aggregate collapses the joined,
       # fanned-out rows to one per record. Every such sort adds this, so
@@ -223,11 +210,80 @@ module ActiveRecord
       resource
     end
 
+    # Yields the order for each column sorted through +path+, the
+    # reflections from the sorted model to the association whose columns
+    # +options+ name, recursing into the associations +options+ names, and
+    # adds each path it visits to +paths+.
+    def sort_relation_orders(path, options, paths, &block)
+      reflection = path.last
+      klass = reflection.klass
+      singular = sort_path_singular?(path)
+      paths << path unless paths.include?(path)
+      options = [options] if !options.is_a?(Array)
+
+      options.each do |order|
+        Array(order).each do |column_name, column_options|
+          if !klass.column_names.include?(column_name.to_s)
+            association = klass.reflect_on_association(column_name.to_s) if column_name.is_a?(String) || column_name.is_a?(Symbol)
+            raise InvalidSort.new("Unknown column or association #{column_name} on #{klass.name}") unless association
+
+            sort_relation_orders(path + [association], column_options, paths, &block)
+            next
+          end
+
+          # A collection (has_many / has_and_belongs_to_many) wraps the
+          # attribute in an Arel::Attributes::Relation so the aggregate
+          # references the joined table correctly; a singular association
+          # (belongs_to / has_one) uses the plain attribute. Either way the
+          # attribute is a JoinedAttribute, pointed at the table (or alias)
+          # the path's join actually uses once the query is built.
+          column = JoinedAttribute.new(reflection, column_name, path)
+          column = Arel::Attributes::Relation.new(column, reflection.name) if reflection.collection?
+
+          direction, nulls = sort_direction_and_nulls(column_options)
+
+          # A singular column is left bare; if the query turns out to be
+          # grouped, JoinAliases aggregates it when the query is built.
+          order = if direction == 'desc'
+            Arel::Nodes::Descending.new(singular ? column : column.maximum, nulls)
+          elsif direction == 'asc'
+            Arel::Nodes::Ascending.new(singular ? column : column.minimum, nulls)
+          else
+            raise InvalidSort.new("Unknown ordering #{direction}")
+          end
+
+          yield order
+        end
+      end
+    end
+
     # Whether the relation sorts by an association that can join more than
-    # one row per record, the sorts that group by the primary key and
-    # that the aggregate override below keys on.
+    # one row per record, through any step of its path: the sorts that
+    # group by the primary key and that the aggregate override below keys
+    # on.
     def sorted_by_collection?
-      sort_joins_values.any? { |name| !sort_join_singular?(reflect_on_association(name)) }
+      sort_joins_collection?(model, sort_joins_values)
+    end
+
+    # Whether any association in +joins+ (sort_joins_values, or a nested
+    # part of them, on +klass+) can join more than one row per record.
+    def sort_joins_collection?(klass, joins)
+      case joins
+      when Array
+        joins.any? { |join| sort_joins_collection?(klass, join) }
+      when Hash
+        joins.any? do |name, nested|
+          reflection = klass.reflect_on_association(name)
+          !sort_join_singular?(reflection) || sort_joins_collection?(reflection.klass, nested)
+        end
+      else
+        !sort_join_singular?(klass.reflect_on_association(joins))
+      end
+    end
+
+    # Whether every step of +path+ joins at most one row per record.
+    def sort_path_singular?(path)
+      path.all? { |reflection| sort_join_singular?(reflection) }
     end
 
     # Whether the association's LEFT OUTER JOIN gives at most one row per
@@ -273,23 +329,26 @@ module ActiveRecord
     # gets the alias depends on every join in the final query, so the sort
     # can't name the table up front. This stands in for the column until
     # the query is built, when JoinAliases swaps in the association's
-    # actual table. The reflection is part of its identity, so sorts on two
-    # associations to the same table aren't deduplicated as one.
+    # actual table. The path of associations to it (the reflections from
+    # the sorted model to +reflection+) is part of its identity, so sorts
+    # on two associations, or two paths, to the same table aren't
+    # deduplicated as one.
     class JoinedAttribute < Arel::Attributes::Attribute
-      attr_reader :reflection
+      attr_reader :reflection, :path
 
-      def initialize(reflection, name)
+      def initialize(reflection, name, path = [reflection])
         super(reflection.klass.arel_table, name)
         @reflection = reflection
+        @path = path
       end
 
       def eql?(other)
-        super && reflection == other.reflection
+        super && path == other.path
       end
       alias == eql?
 
       def hash
-        [super, reflection].hash
+        [super, path].hash
       end
     end
 
@@ -375,8 +434,8 @@ module ActiveRecord
           end
           rebuild_sort_node(node, :expr, expr)
         when JoinedAttribute
-          table = sort_join_table(node.reflection, join_dependencies)
-          raise InvalidSort.new("Can't find the join for #{node.reflection.name} to sort by") unless table
+          table = sort_join_table(node.path, join_dependencies)
+          raise InvalidSort.new("Can't find the join for #{node.path.map(&:name).join('.')} to sort by") unless table
           table[node.name]
         when Arel::Attributes::Relation
           rebuild_sort_node(node, :relation, resolve_sort_joins(node.relation, join_dependencies))
@@ -397,15 +456,18 @@ module ActiveRecord
         node
       end
 
-      # The table of the sort's own top-level join of the association —
-      # never the caller's or an eager load's, which may be filtered.
-      def sort_join_table(reflection, join_dependencies)
+      # The table of the sort's own join of the last association in +path+,
+      # found by following the path down from the sort's join root — never
+      # the caller's or an eager load's join, which may be filtered, nor
+      # the same association joined through another path.
+      def sort_join_table(path, join_dependencies)
         join_dependencies.each do |join_dependency|
-          join_dependency.send(:join_root).children.each do |join|
-            if join.table && join.reflection.name == reflection.name && join.reflection.active_record == reflection.active_record
-              return join.table
-            end
+          join = path.inject(join_dependency.send(:join_root)) do |parent, reflection|
+            parent.children.find do |child|
+              child.reflection.name == reflection.name && child.reflection.active_record == reflection.active_record
+            end or break
           end
+          return join.table if join&.table
         end
         nil
       end

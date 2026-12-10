@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- Sorting through more than one association (#15). A key under an
+  association that names an association of that association's model,
+  rather than a column, sorts through it, to any depth, and columns and
+  associations can sit side by side at any level:
+  `Account.sort(property: {name: :asc, landlord: {id: :desc}})` joins
+  `properties`, then the property's `landlord`, and orders by
+  `properties.name` and the landlord's `id`. Each step gets the sort's own
+  `LEFT OUTER JOIN` (aliased when the table is already joined, by the
+  caller or by another path), and the path is recorded in
+  `sort_joins_values` as a nested Hash (`{property: :landlord}`). The whole
+  path decides the grouping: a path of `belongs_to` steps orders by the
+  column itself, without a `GROUP BY`; a `has_many`, `has_and_belongs_to_many`
+  or `has_one` anywhere in it groups by the primary key and orders by
+  `MIN`/`MAX` over every row the path reaches, and counts as a collection
+  sort for calculations and `DISTINCT`. A key that is neither a column nor
+  an association raises `ActiveRecord::Sort::InvalidSort` naming the model
+  and the key (`Unknown column or association nope on Landlord`), at any
+  depth, including one level deep, where it used to be
+  `Unknown column nope`.
+
 ### Changed
 
 - A sort by a `belongs_to` association (or a `has_one :through` a chain of

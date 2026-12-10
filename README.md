@@ -97,6 +97,34 @@ Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 # => "   ORDER BY MIN(tags.name) ASC"
 ```
 
+A key under an association that is an association of that association's model,
+rather than a column, sorts through it, joining each step, to any depth. Columns
+and associations can be mixed at any level:
+
+```ruby
+Account.sort(property: {name: :asc, landlord: {id: :desc}}).to_sql
+# => "SELECT accounts.* FROM accounts
+# => "   LEFT OUTER JOIN properties ON properties.id = accounts.property_id
+# => "   LEFT OUTER JOIN landlords ON landlords.id = properties.landlord_id
+# => "   ORDER BY properties.name ASC, landlords.id DESC"
+```
+
+The whole path decides the grouping. If every step is a `belongs_to` (as
+above), the path gives each record at most one row and is ordered by the column
+itself. If any step can join several rows (a `has_many`,
+`has_and_belongs_to_many` or `has_one`, wherever it is in the path), the sort
+groups by the primary key and orders by `MIN`/`MAX` over every row the path
+reaches, as for a single collection:
+
+```ruby
+Account.sort(property: {addresses: :name}).to_sql
+# => "SELECT accounts.* FROM accounts
+# => "   LEFT OUTER JOIN properties ON properties.id = accounts.property_id
+# => "   LEFT OUTER JOIN addresses ON addresses.property_id = properties.id
+# => "   GROUP BY accounts.id
+# => "   ORDER BY MIN(addresses.name) ASC"
+```
+
 The sort adds its join itself when the query is built, so it isn't listed in
 the relation's `joins_values` or `left_outer_joins_values`, which keep only the
 joins you asked for. If you join the same association yourself, the sort still
