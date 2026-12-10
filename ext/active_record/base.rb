@@ -204,7 +204,7 @@ module ActiveRecord
       # the count override's group_values check below.
       # TODO: once Rails <= 8.0 is no longer supported, group! unions on
       # its own — drop the include? guard and just group(primary_key).
-      primary_key = klass.arel_table[klass.primary_key]
+      primary_key = model.arel_table[model.primary_key]
       resource = resource.group(primary_key) unless resource.group_values.include?(primary_key)
       resource
     end
@@ -339,8 +339,8 @@ module ActiveRecord
       # calculation (async_count, async_sum, ...) runs that outer query
       # asynchronously, so it returns a promise as Rails' own does.
       def calculate(operation, column_name)
-        if sorted_by_relation? && group_values == [klass.arel_table[klass.primary_key]]
-          relation = klass.unscoped.where(klass.primary_key => except(:select).select(klass.primary_key))
+        if sorted_by_relation? && group_values == [model.arel_table[model.primary_key]]
+          relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
           relation.async! if @async
           relation.calculate(operation, column_name)
         else
@@ -357,7 +357,7 @@ module ActiveRecord
       # raises InvalidSort when the query is built.
       def merge
         super
-        if other.klass == relation.klass && !other.sort_joins_values.empty?
+        if other.model == relation.model && !other.sort_joins_values.empty?
           relation.sort_joins_values |= other.sort_joins_values
         end
         relation
