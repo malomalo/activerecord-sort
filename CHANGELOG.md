@@ -27,6 +27,15 @@
     limited records.
   - `group(...).count` and other grouped calculations are grouped by the
     caller's columns alone, rather than by those and the primary key.
+  - `.distinct` still raises on a sort by `belongs_to` associations only,
+    as it did in 8.1.0: with no `GROUP BY`, the `DISTINCT` isn't redundant
+    and isn't dropped (see the `DISTINCT` fix below, which applies to
+    collection and mixed sorts), and PostgreSQL rejects the sort column
+    in the `ORDER BY` of a `SELECT DISTINCT`:
+    `Address.sort(property: {id: :desc}).distinct` is
+    `SELECT DISTINCT addresses.* ... ORDER BY properties.id DESC` and
+    raises when loaded. Its calculations, such as `distinct.count(:col)`,
+    are Rails' own and keep the `DISTINCT`.
 - A relation sort adds its own `LEFT OUTER JOIN` of the association when
   the query is built instead of calling `left_outer_joins`, so the
   association no longer appears in the relation's `joins_values` or
@@ -49,6 +58,21 @@
   string joins, rather than before them.
 
 ### Fixed
+
+- A relation sort by a collection (alone or with `belongs_to`
+  associations) now works on a `DISTINCT` relation. It groups by the
+  primary key and orders by an aggregate, which PostgreSQL rejects under
+  `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),
+  so `Property.joins(:addresses).where(addresses: { name: [1, 2] }).sort(addresses: { name: :desc }).distinct`
+  raised. The grouping already makes each record one row, so the
+  `DISTINCT` is dropped from the query when the select list includes the
+  primary key (the default). A select list without it, such as
+  `pluck(:name)`, still raises rather than return duplicates. Only simple
+  select lists are recognised (`select(:id)`, an Arel attribute, `*`,
+  `"properties".*`); others, such as `select('properties.id, properties.name')`
+  or `select('id AS id')`, keep the `DISTINCT` and still raise.
+  Calculations keep the `DISTINCT` on the calculated column, so
+  `distinct.count(:col)`, `sum` and `average` count each value once.
 
 - Aggregates on a relation merged with a relation sort
   (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are
