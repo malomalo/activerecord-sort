@@ -121,7 +121,8 @@ grouped and joined rows.
 A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your
 own multiplies: `Property.joins(:addresses).sort(landlord: :name)` returns a
 property once per address, as `Property.joins(:addresses).order(:name)` would.
-Add `group(:id)` to return each once; the sort then aggregates its column.
+Add `group(:id)` or `.distinct` to return each once; the sort then groups by
+the primary key and aggregates its column.
 
 Order randomly:
 

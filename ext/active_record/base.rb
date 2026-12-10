@@ -251,12 +251,22 @@ module ActiveRecord
       end
     end
 
+    # Whether a DISTINCT relation sorted only by singular associations is
+    # grouped by its primary key when the query is built (see
+    # JoinAliases#build_arel). Postgres rejects the bare ORDER BY column
+    # under SELECT DISTINCT, and the DISTINCT can't simply be dropped: a
+    # caller's own join may repeat rows. Grouping keeps one row per record,
+    # as the DISTINCT would, and lets it be dropped as for a collection sort.
+    def groups_singular_sort?
+      distinct_value && sorted_by_relation? && !sorted_by_collection? && group_values.empty?
+    end
+
     # Whether the relation is grouped by the sort's primary key alone (no
-    # group of the caller's own), so each record is one row. Only a sort
-    # by a collection (alone or with singular associations) adds that
-    # GROUP BY; a sort by singular associations only doesn't group.
+    # group of the caller's own), so each record is one row: a sort by a
+    # collection (alone or with singular associations), which adds that
+    # GROUP BY, or a DISTINCT sort by singular associations only.
     def grouped_by_sort?
-      sorted_by_collection? && group_values == [model.arel_table[model.primary_key]]
+      (sorted_by_collection? && group_values == [model.arel_table[model.primary_key]]) || groups_singular_sort?
     end
 
   end
@@ -301,6 +311,7 @@ module ActiveRecord
 
         @sort_join_dependencies = []
         arel = super
+        arel.group(model.arel_table[model.primary_key]) if groups_singular_sort?
         arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
         # Only a plain DISTINCT: distinct(false) clears whatever quantifier
         # is set, including a DISTINCT ON, which isn't redundant.
@@ -360,10 +371,11 @@ module ActiveRecord
         when Arel::Nodes::Ordering
           expr = resolve_sort_joins(node.expr, join_dependencies)
           # A singular association's column, ordered bare (see
-          # sort_for_relation). In a grouped query — a collection sort or
-          # the caller's own group — PostgreSQL only accepts it aggregated,
-          # and its one row per record makes MIN and MAX the column itself.
-          if node.expr.is_a?(JoinedAttribute) && !group_values.empty?
+          # sort_for_relation). In a grouped query — a collection sort, the
+          # caller's own group, or a DISTINCT singular sort — PostgreSQL only
+          # accepts it aggregated, and its one row per record makes MIN and
+          # MAX the column itself.
+          if node.expr.is_a?(JoinedAttribute) && (!group_values.empty? || groups_singular_sort?)
             expr = node.is_a?(Arel::Nodes::Descending) ? expr.maximum : expr.minimum
           end
           rebuild_sort_node(node, :expr, expr)

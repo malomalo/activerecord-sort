@@ -155,9 +155,9 @@ class HasManySortTest < ActiveSupport::TestCase
   end
 
   # A DISTINCT applies to the calculated column, not just to the records.
-  # multi's two addresses share a property_id. A belongs_to sort doesn't
-  # group, so these are Rails' own calculations; the collection-sort test
-  # below covers the calculation override.
+  # multi's two addresses share a property_id. A DISTINCT belongs_to sort
+  # groups by the primary key, so these go through the calculation
+  # override; the collection-sort test below covers a collection sort.
   test '::sort(:belongs_to_relationship => :column).distinct calculations keep the DISTINCT' do
     sorted = Address.sort(property: :name).distinct
 
@@ -170,8 +170,9 @@ class HasManySortTest < ActiveSupport::TestCase
   end
 
   # A DISTINCT ON (arel-extensions) keeps one row per value and must stay.
-  # A belongs_to sort doesn't group, so nothing would drop the DISTINCT
-  # here; the collection-sort test below covers the grouped case.
+  # A DISTINCT belongs_to sort groups by the primary key, so this checks
+  # only a plain DISTINCT is dropped; the collection-sort test below covers
+  # a collection sort.
   test '::sort(:belongs_to_relationship => :column).distinct_on(...).distinct keeps the DISTINCT ON' do
     # Rails versions with their own distinct_on (main, after 8.1) raise on
     # distinct + distinct_on, even while arel-extensions also defines it.

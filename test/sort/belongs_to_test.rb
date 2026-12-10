@@ -67,20 +67,44 @@ class BelongsToSortTest < ActiveSupport::TestCase
 
   # The sort column lives only in the ORDER BY, and Postgres requires
   # ORDER BY expressions to appear in the select list of a SELECT DISTINCT.
-  # On master (#24) the sort grouped by the primary key, so the DISTINCT
-  # was dropped and this returned [3, 1, 2]. A belongs_to sort no longer
-  # groups, so the DISTINCT stays and Postgres rejects the query, as it
-  # did before #24.
-  test '::sort(:belongs_to_relationship => {:column => :desc}).distinct keeps the DISTINCT and raises' do
+  # A belongs_to sort doesn't group, but Postgres rejects its bare ORDER BY
+  # column under SELECT DISTINCT, and a caller's own join may repeat rows
+  # the DISTINCT has to remove. So a DISTINCT relation sorted only by
+  # singular associations groups by the primary key, as a collection sort
+  # does, and the DISTINCT is dropped rather than rejected.
+  test '::sort(:belongs_to_relationship => {:column => :desc}).distinct drops the redundant DISTINCT' do
     query = Address.sort(property: {id: :desc}).distinct
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
-      SELECT DISTINCT "addresses".* FROM "addresses"
+      SELECT "addresses".* FROM "addresses"
       LEFT OUTER JOIN "properties" ON "properties"."id" = "addresses"."property_id"
-      ORDER BY "properties"."id" DESC
+      GROUP BY "addresses"."id"
+      ORDER BY MAX("properties"."id") DESC
     SQL
 
-    assert_raises(ActiveRecord::StatementInvalid) { query.load }
+    assert_equal [3, 1, 2], query.map(&:name)
+    assert_equal 3, query.count
+  end
+
+  # The DISTINCT is still doing its job when the caller's own join repeats
+  # rows (here every address once per property): grouping by the primary
+  # key keeps one row per record, as the DISTINCT would have.
+  test '::sort(:belongs_to_relationship => {:column => :desc}).distinct with a join that repeats rows' do
+    repeated = Address.joins('INNER JOIN "properties" "every_property" ON TRUE').sort(property: {id: :desc})
+
+    assert_equal [3, 3, 1, 1, 2, 2], repeated.map(&:name)
+    assert_equal [3, 1, 2], repeated.distinct.map(&:name)
+    assert_equal 3, repeated.distinct.count
+  end
+
+  # Calculations on a DISTINCT singular sort apply the DISTINCT to the
+  # calculated column. property_id is 1, 2 and NULL.
+  test '::sort(:belongs_to_relationship => :column).distinct calculations keep the DISTINCT' do
+    sorted = Address.joins('INNER JOIN "properties" "every_property" ON TRUE').sort(property: :name).distinct
+
+    assert_equal Address.distinct.count(:property_id), sorted.count(:property_id)
+    assert_equal Address.distinct.sum(:property_id), sorted.sum(:property_id)
+    assert_equal 2, sorted.async_count(:property_id).value
   end
 
   # The same with a select list that leaves the primary key out.
