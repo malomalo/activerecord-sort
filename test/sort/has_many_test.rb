@@ -161,6 +161,19 @@ class HasManySortTest < ActiveSupport::TestCase
     assert_equal 3, sorted.count
   end
 
+  # Only a plain DISTINCT is redundant with the sort's grouping; a
+  # DISTINCT ON (arel-extensions) keeps one row per value and must stay.
+  test '::sort(:belongs_to_relationship => :column).distinct_on(...).distinct keeps the DISTINCT ON' do
+    unless ActiveRecord::QueryMethods.ancestors.include?(ActiveRecord::DistinctOn)
+      skip "Rails' native distinct_on doesn't combine with distinct"
+    end
+
+    query = Address.order(:property_id).sort(property: :name).distinct_on(:property_id).distinct
+
+    assert_match(/\ASELECT DISTINCT ON \( "addresses"."property_id" \)/, query.to_sql)
+    assert_equal 2, query.load.size
+  end
+
   test '::sort(:has_many_relationship => :column).pluck(:name).distinct raises' do
     assert_raises(ActiveRecord::StatementInvalid) do
       Property.sort(addresses: :name).distinct.pluck(:name)

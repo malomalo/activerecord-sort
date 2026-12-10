@@ -258,7 +258,11 @@ module ActiveRecord
         @sort_join_dependencies = []
         arel = super
         arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
-        arel.distinct(false) if redundant_sort_distinct?
+        # Only a plain DISTINCT: distinct(false) clears whatever quantifier
+        # is set, including a DISTINCT ON, which isn't redundant.
+        if redundant_sort_distinct? && arel.ast.cores.last.set_quantifier.instance_of?(Arel::Nodes::Distinct)
+          arel.distinct(false)
+        end
         arel
       ensure
         @sort_join_dependencies = nil
