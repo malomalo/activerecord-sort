@@ -141,6 +141,13 @@ class HasManySortTest < ActiveSupport::TestCase
   end
 
   test '::sort(:has_many_relationship => :column).select(:id).distinct drops the DISTINCT' do
+    assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), Property.sort(addresses: :name).select(:id).distinct.to_sql.gsub(/\s+/, ' '))
+      SELECT "properties"."id" FROM "properties"
+      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      GROUP BY "properties"."id"
+      ORDER BY MIN("addresses"."name") ASC
+    SQL
+
     assert_equal 3, Property.sort(addresses: :name).select(:id).distinct.load.size
     assert_equal 3, Property.sort(addresses: :name).distinct.pluck(:id).size
     assert_equal 3, Property.sort(addresses: :name).select(Property.arel_table[:id]).distinct.load.size
