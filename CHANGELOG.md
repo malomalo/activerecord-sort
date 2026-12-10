@@ -50,8 +50,22 @@
 - A relation sort's order no longer depends on joins added when the query
   is built, so its `order_values` can be copied onto another relation of
   the same model.
+- `.distinct` on a relation sort still raises, as it did in 8.1.0. With
+  the `GROUP BY` (#24, unreleased), a `DISTINCT` over a select list
+  carrying the primary key was redundant, so it was dropped and
+  `Property.sort(addresses: {name: :desc}).distinct` loaded each record
+  once. Without the `GROUP BY` the `DISTINCT` stays, and PostgreSQL
+  rejects the subquery in the `ORDER BY` of a `SELECT DISTINCT`
+  (`ORDER BY expressions must appear in select list`) when the records,
+  `ids` or `pluck` are loaded. `count` drops the order and still works.
+  Filter a collection with a subquery instead of a join to get each
+  record once without `DISTINCT`.
 
 ### Fixed
+
+- Calculations on a `DISTINCT` relation sort keep the `DISTINCT` on the
+  calculated column, so `distinct.count(:col)`, `sum` and `average` count
+  each value once. They are Rails' own calculations now.
 
 - Aggregates on a relation merged with a relation sort
   (`Property.where(...).merge(Property.sort(addresses: :id)).count`) are
