@@ -107,8 +107,8 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      ORDER BY "managers_properties"."name" ASC, "properties"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."manager_id"
+      ORDER BY "sort_landlords"."name" ASC, "properties"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -119,9 +119,9 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      ORDER BY "landlords"."name" ASC, "managers_properties"."name" DESC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords_2" ON "sort_landlords_2"."id" = "properties"."manager_id"
+      ORDER BY "sort_landlords"."name" ASC, "sort_landlords_2"."name" DESC
     SQL
 
     assert_equal ['one', 'three', 'two'], query.map(&:name)
@@ -134,9 +134,9 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
-      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC, "landlords_properties"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."manager_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords_2" ON "sort_landlords_2"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC, "sort_landlords_2"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -149,8 +149,8 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      ORDER BY "managers_properties"."name" DESC, "properties"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."manager_id"
+      ORDER BY "sort_landlords"."name" DESC, "properties"."name" ASC
     SQL
 
     assert_equal ['one', 'three', 'two'], query.map(&:name)
@@ -164,8 +164,8 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN landlords ON landlords.id = properties.manager_id
-      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
-      ORDER BY "landlords_properties"."name" ASC, "properties"."name" DESC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC, "properties"."name" DESC
     SQL
 
     assert_equal ['three', 'one', 'two'], query.map(&:name)
@@ -179,8 +179,8 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
-      LEFT OUTER JOIN "landlords" "managers_properties" ON "managers_properties"."id" = "properties"."manager_id"
-      ORDER BY "managers_properties"."name" ASC, "managers_properties"."name" DESC, "properties"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."manager_id"
+      ORDER BY "sort_landlords"."name" ASC, "sort_landlords"."name" DESC, "properties"."name" ASC
     SQL
 
     assert_equal ['three', 'two', 'one'], query.map(&:name)
@@ -191,10 +191,10 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "addresses" "verified_addresses_properties" ON "verified_addresses_properties"."verified" = TRUE AND "verified_addresses_properties"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses_2" ON "sort_addresses_2"."verified" = TRUE AND "sort_addresses_2"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."name") ASC, MAX("verified_addresses_properties"."name") DESC
+      ORDER BY MIN("sort_addresses"."name") ASC, MAX("sort_addresses_2"."name") DESC
     SQL
 
     assert_equal ['two', 'one', 'three'], query.map(&:name)
@@ -205,10 +205,10 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "landlords" "children_landlords" ON "children_landlords"."parent_id" = "landlords"."id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."parent_id" = "landlords"."id"
       WHERE "landlords"."parent_id" IS NULL
       GROUP BY "landlords"."id"
-      ORDER BY MIN("children_landlords"."name") ASC
+      ORDER BY MIN("sort_landlords"."name") ASC
     SQL
 
     assert_equal ['Zed', 'Alice'], query.map(&:name)
@@ -223,11 +223,11 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "leases" ON "leases"."property_id" = "properties"."id"
       INNER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
-      LEFT OUTER JOIN "leases" "leases_properties_join" ON "leases_properties_join"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" "tenants_properties" ON "tenants_properties"."id" = "leases_properties_join"."tenant_id"
+      LEFT OUTER JOIN "leases" "sort_leases" ON "sort_leases"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tenants" "sort_tenants" ON "sort_tenants"."id" = "sort_leases"."tenant_id"
       WHERE "tenants"."name" = 'Mall'
       GROUP BY "properties"."id"
-      ORDER BY MIN("tenants_properties"."name") ASC
+      ORDER BY MIN("sort_tenants"."name") ASC
     SQL
 
     assert_equal ['two', 'one'], query.map(&:name)
@@ -238,12 +238,12 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "properties_tags" "aliasedjoinsorttest_properties_featured_tags_properties_join" ON "aliasedjoinsorttest_properties_featured_tags_properties_join"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" "featured_tags_properties" ON "featured_tags_properties"."featured" = TRUE AND "featured_tags_properties"."id" = "aliasedjoinsorttest_properties_featured_tags_properties_join"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags_2" ON "sort_properties_tags_2"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags_2" ON "sort_tags_2"."featured" = TRUE AND "sort_tags_2"."id" = "sort_properties_tags_2"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC, MAX("featured_tags_properties"."name") DESC NULLS LAST
+      ORDER BY MIN("sort_tags"."name") ASC, MAX("sort_tags_2"."name") DESC NULLS LAST
     SQL
 
     assert_equal ['one', 'two', 'three'], query.map(&:name)
@@ -257,8 +257,8 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."manager_id"
-      ORDER BY "landlords"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."manager_id"
+      ORDER BY "sort_landlords"."name" ASC
     SQL
   end
 
@@ -270,4 +270,34 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::Sort::InvalidSort) { query.to_sql }
   end
 
+  # The sort's joins are always aliased sort_<table>, the join table of a
+  # habtm or the through table included, so nothing outside the sort can
+  # refer to them. A sort_<table> name the query already uses gets a
+  # number, as Rails numbers its own aliases.
+  test 'the sort\'s joins are aliased sort_<table>, numbered if the name is taken' do
+    query = Property.joins('LEFT JOIN tags sort_tags ON sort_tags.id = 0').sort(tags: :name)
+
+    assert_sql(<<-SQL, query)
+      SELECT "properties".* FROM "properties"
+      LEFT JOIN tags sort_tags ON sort_tags.id = 0
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags_2" ON "sort_tags_2"."id" = "sort_properties_tags"."tag_id"
+      GROUP BY "properties"."id"
+      ORDER BY MIN("sort_tags_2"."name") ASC
+    SQL
+
+    assert_equal ['one', 'two', 'three'], query.map(&:name)
+  end
+
+  # A condition on the sorted association's table refers to the caller's
+  # join of it, never the sort's: without one, it raises.
+  test 'a condition on the sorted association\'s table needs the caller\'s join' do
+    assert_undefined_table { Property.sort(tenants: :name).where(tenants: {name: 'Mall'}).to_a }
+    assert_undefined_table { Property.sort(manager: :name).where(landlords: {name: 'Alice'}).to_a }
+
+    assert_equal ['three', 'two'], Property.left_joins(:manager).sort({manager: :name}, :name).where(landlords: {name: 'Alice'}).map(&:name)
+    # The caller's join picks the records; the sort ranks each by all of
+    # its tenants (one's Zoo, two's Mall), not only the ones matched.
+    assert_equal ['one', 'two'], Property.left_joins(:tenants).sort(tenants: {name: :desc}).where(tenants: {name: 'Mall'}).map(&:name)
+  end
 end

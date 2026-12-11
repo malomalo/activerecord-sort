@@ -155,9 +155,9 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC, "accounts"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC, "accounts"."name" ASC
     SQL
 
     assert_equal [], query.group_values
@@ -172,10 +172,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "companies" ON "companies"."id" = "landlords"."company_id"
-      ORDER BY "companies"."name" ASC, "accounts"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      LEFT OUTER JOIN "companies" "sort_companies" ON "sort_companies"."id" = "sort_landlords"."company_id"
+      ORDER BY "sort_companies"."name" ASC, "accounts"."name" ASC
     SQL
 
     assert_equal [{property: {landlord: :company}}], query.sort_joins_values
@@ -190,10 +190,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "accounts" "owner_accounts_properties" ON "owner_accounts_properties"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "accounts" "sort_accounts" ON "sort_accounts"."property_id" = "sort_properties"."id"
       GROUP BY "accounts"."id"
-      ORDER BY MAX("owner_accounts_properties"."name") DESC, "accounts"."name" ASC
+      ORDER BY MAX("sort_accounts"."name") DESC, "accounts"."name" ASC
     SQL
 
     assert_equal true, query.sorted_by_collection?
@@ -205,10 +205,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       GROUP BY "accounts"."id"
-      ORDER BY MIN("addresses"."name") ASC, "accounts"."name" ASC
+      ORDER BY MIN("sort_addresses"."name") ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['A', 'F', 'E', 'B', 'C', 'D'], query.map(&:name)
@@ -222,10 +222,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "companies".* FROM "companies"
-      LEFT OUTER JOIN "landlords" ON "landlords"."company_id" = "companies"."id"
-      LEFT OUTER JOIN "landlords" "parents_landlords" ON "parents_landlords"."id" = "landlords"."parent_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."company_id" = "companies"."id"
+      LEFT OUTER JOIN "landlords" "sort_landlords_2" ON "sort_landlords_2"."id" = "sort_landlords"."parent_id"
       GROUP BY "companies"."id"
-      ORDER BY MIN("parents_landlords"."name") ASC
+      ORDER BY MIN("sort_landlords_2"."name") ASC
     SQL
 
     assert_equal true, query.sorted_by_collection?
@@ -238,10 +238,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."landlord_id" = "landlords"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       GROUP BY "landlords"."id"
-      ORDER BY MIN("addresses"."name") ASC, "landlords"."name" ASC
+      ORDER BY MIN("sort_addresses"."name") ASC, "landlords"."name" ASC
     SQL
 
     assert_equal ['Bob', 'Carl', 'Alice'], query.map(&:name)
@@ -253,11 +253,11 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."landlord_id" = "landlords"."id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "sort_properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "landlords"."id"
-      ORDER BY MIN("tags"."name") ASC, "landlords"."name" ASC
+      ORDER BY MIN("sort_tags"."name") ASC, "landlords"."name" ASC
     SQL
 
     assert_equal ['Bob', 'Alice', 'Carl'], query.map(&:name)
@@ -268,11 +268,11 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "leases" "sort_leases" ON "sort_leases"."property_id" = "sort_properties"."id"
+      LEFT OUTER JOIN "tenants" "sort_tenants" ON "sort_tenants"."id" = "sort_leases"."tenant_id"
       GROUP BY "accounts"."id"
-      ORDER BY MIN("tenants"."name") ASC, "accounts"."name" ASC
+      ORDER BY MIN("sort_tenants"."name") ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['B', 'E', 'A', 'F', 'C', 'D'], query.map(&:name)
@@ -283,11 +283,11 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "companies".* FROM "companies"
-      LEFT OUTER JOIN "landlords" ON "landlords"."company_id" = "companies"."id"
-      LEFT OUTER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."company_id" = "companies"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."landlord_id" = "sort_landlords"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       GROUP BY "companies"."id"
-      ORDER BY MIN("addresses"."name") ASC
+      ORDER BY MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal [{landlords: {properties: :addresses}}], query.sort_joins_values
@@ -301,9 +301,9 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "properties"."name" ASC, "landlords"."name" DESC, "accounts"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_properties"."name" ASC, "sort_landlords"."name" DESC, "accounts"."name" ASC
     SQL
 
     assert_equal [{property: :landlord}], query.sort_joins_values
@@ -317,10 +317,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       GROUP BY "accounts"."id"
-      ORDER BY MAX("properties"."views") DESC, MIN("addresses"."name") ASC, "accounts"."name" ASC
+      ORDER BY MAX("sort_properties"."views") DESC, MIN("sort_addresses"."name") ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['C', 'E', 'D', 'B', 'A', 'F'], query.map(&:name)
@@ -333,16 +333,16 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "properties"."name" ASC, "landlords"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_properties"."name" ASC, "sort_landlords"."name" ASC
     SQL
 
     assert_sql(<<-SQL, Account.sort(property: {landlord: :name}).sort(property: :name))
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC, "properties"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC, "sort_properties"."name" ASC
     SQL
   end
 
@@ -354,10 +354,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "landlords" "parents_landlords" ON "parents_landlords"."id" = "landlords"."parent_id"
-      LEFT OUTER JOIN "companies" ON "companies"."id" = "parents_landlords"."company_id"
-      LEFT OUTER JOIN "companies" "companies_landlords" ON "companies_landlords"."id" = "landlords"."company_id"
-      ORDER BY "companies"."name" ASC, "companies_landlords"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "landlords"."parent_id"
+      LEFT OUTER JOIN "companies" "sort_companies" ON "sort_companies"."id" = "sort_landlords"."company_id"
+      LEFT OUTER JOIN "companies" "sort_companies_2" ON "sort_companies_2"."id" = "landlords"."company_id"
+      ORDER BY "sort_companies"."name" ASC, "sort_companies_2"."name" ASC
     SQL
 
     assert_equal ['Carl', 'Bob', 'Alice'], query.map(&:name)
@@ -366,10 +366,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "companies" ON "companies"."id" = "landlords"."company_id"
-      LEFT OUTER JOIN "landlords" "parents_landlords" ON "parents_landlords"."id" = "landlords"."parent_id"
-      LEFT OUTER JOIN "companies" "companies_landlords" ON "companies_landlords"."id" = "parents_landlords"."company_id"
-      ORDER BY "companies"."name" ASC, "companies_landlords"."name" ASC
+      LEFT OUTER JOIN "companies" "sort_companies" ON "sort_companies"."id" = "landlords"."company_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "landlords"."parent_id"
+      LEFT OUTER JOIN "companies" "sort_companies_2" ON "sort_companies_2"."id" = "sort_landlords"."company_id"
+      ORDER BY "sort_companies"."name" ASC, "sort_companies_2"."name" ASC
     SQL
 
     assert_equal ['Bob', 'Alice', 'Carl'], query.map(&:name)
@@ -382,10 +382,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "accounts"."landlord_id"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" DESC, "landlords_properties"."name" ASC, "accounts"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "accounts"."landlord_id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords_2" ON "sort_landlords_2"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" DESC, "sort_landlords_2"."name" ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['F', 'E', 'C', 'A', 'D', 'B'], query.map(&:name)
@@ -396,9 +396,9 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "landlords" "parents_landlords" ON "parents_landlords"."id" = "landlords"."parent_id"
-      LEFT OUTER JOIN "landlords" "parents_landlords_2" ON "parents_landlords_2"."id" = "parents_landlords"."parent_id"
-      ORDER BY "parents_landlords_2"."name" ASC, "landlords"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "landlords"."parent_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords_2" ON "sort_landlords_2"."id" = "sort_landlords"."parent_id"
+      ORDER BY "sort_landlords_2"."name" ASC, "landlords"."name" ASC
     SQL
 
     assert_equal ['Carl', 'Alice', 'Bob'], query.map(&:name)
@@ -414,11 +414,11 @@ class NestedSortTest < ActiveSupport::TestCase
       SELECT "landlords".* FROM "landlords"
       INNER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "properties" "properties_landlords" ON "properties_landlords"."landlord_id" = "landlords"."id"
-      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties_landlords"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."landlord_id" = "landlords"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       WHERE "addresses"."name" IN ('m', 'd', 'x')
       GROUP BY "landlords"."id"
-      ORDER BY MIN("addresses_properties"."name") ASC
+      ORDER BY MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal [{properties: :addresses}], query.joins_values
@@ -433,10 +433,10 @@ class NestedSortTest < ActiveSupport::TestCase
       SELECT "accounts".* FROM "accounts"
       INNER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
       INNER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "properties" "properties_accounts" ON "properties_accounts"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"."id" = "properties_accounts"."landlord_id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
       WHERE "landlords"."name" IN ('Alice', 'Bob')
-      ORDER BY "landlords_properties"."name" DESC, "accounts"."name" ASC
+      ORDER BY "sort_landlords"."name" DESC, "accounts"."name" ASC
     SQL
 
     assert_equal ['A', 'F', 'B'], query.map(&:name)
@@ -445,7 +445,7 @@ class NestedSortTest < ActiveSupport::TestCase
   test '::eager_load(:belongs_to => :belongs_to).sort(:belongs_to => {:belongs_to => :column})' do
     query = Account.eager_load(property: :landlord).sort({property: {landlord: :name}}, :name)
 
-    assert_match(/LEFT OUTER JOIN "landlords" "landlords_properties" ON "landlords_properties"\."id" = "properties_accounts"\."landlord_id" ORDER BY "landlords_properties"\."name" ASC, "accounts"\."name" ASC\z/, query.to_sql)
+    assert_match(/LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"\."id" = "sort_properties"\."landlord_id" ORDER BY "sort_landlords"\."name" ASC, "accounts"\."name" ASC\z/, query.to_sql)
     records = query.to_a
     assert_equal ['B', 'A', 'F', 'E', 'C', 'D'], records.map(&:name)
     assert_equal ['Alice', 'Bob', 'Bob', 'Carl', nil, nil], records.map { |a| a.property&.landlord&.name }
@@ -461,10 +461,10 @@ class NestedSortTest < ActiveSupport::TestCase
       SELECT "accounts".* FROM "accounts"
       INNER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "properties" "properties_accounts" ON "properties_accounts"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties_accounts"."landlord_id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
       GROUP BY "accounts"."id"
-      ORDER BY MIN("landlords"."name") ASC, "accounts"."name" ASC
+      ORDER BY MIN("sort_landlords"."name") ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['B', 'A', 'F', 'E'], query.map(&:name)
@@ -478,10 +478,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       GROUP BY "accounts"."id"
-      ORDER BY MIN("addresses"."name") ASC, "accounts"."name" ASC
+      ORDER BY MIN("sort_addresses"."name") ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['A', 'F', 'E', 'B', 'C', 'D'], query.map(&:name)
@@ -530,11 +530,11 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
       WHERE "accounts"."name" IN ('A', 'B', 'C')
       GROUP BY "accounts"."id"
-      ORDER BY MAX("addresses"."name") DESC
+      ORDER BY MAX("sort_addresses"."name") DESC
     SQL
 
     assert_equal [{property: :addresses}], query.sort_joins_values
@@ -546,9 +546,9 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC, "accounts"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC, "accounts"."name" ASC
     SQL
 
     assert_equal ['B', 'A', 'F', 'E', 'C', 'D'], query.map(&:name)
@@ -559,9 +559,9 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "accounts".* FROM "accounts"
-      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC
     SQL
   end
 
@@ -571,10 +571,10 @@ class NestedSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
-      LEFT OUTER JOIN "comments" ON "comments"."subject_type" = 'NestedSortTest::Property' AND "comments"."subject_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."landlord_id" = "landlords"."id"
+      LEFT OUTER JOIN "comments" "sort_comments" ON "sort_comments"."subject_type" = 'NestedSortTest::Property' AND "sort_comments"."subject_id" = "sort_properties"."id"
       GROUP BY "landlords"."id"
-      ORDER BY MIN("comments"."body") ASC, "landlords"."name" ASC
+      ORDER BY MIN("sort_comments"."body") ASC, "landlords"."name" ASC
     SQL
 
     assert_equal ['Bob', 'Alice', 'Carl'], query.map(&:name)
@@ -601,5 +601,6 @@ class NestedSortTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::Sort::InvalidSort) { Account.sort(property: {landlord: {nil => :asc}}) }
     assert_raises(ActiveRecord::Sort::InvalidSort) { Account.sort(property: {landlord: {123 => :asc}}) }
   end
+
 
 end

@@ -89,8 +89,8 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC NULLS LAST
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC NULLS LAST
     SQL
 
     assert_equal [], query.group_values
@@ -107,8 +107,8 @@ class SingularSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC
     SQL
 
     assert_equal ['two', 'one', 'one'], query.map(&:name)
@@ -124,9 +124,9 @@ class SingularSortTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("landlords"."name") DESC
+      ORDER BY MAX("sort_landlords"."name") DESC
     SQL
 
     assert_equal ['one', 'two'], query.map(&:name)
@@ -144,10 +144,10 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("landlords"."name") DESC, MIN("addresses"."name") ASC
+      ORDER BY MAX("sort_landlords"."name") DESC, MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal ['three', 'one', 'two'], query.map(&:name)
@@ -157,13 +157,27 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."name") DESC, MIN("landlords"."name") ASC
+      ORDER BY MAX("sort_addresses"."name") DESC, MIN("sort_landlords"."name") ASC
     SQL
 
     assert_equal ['three', 'one', 'two'], query.map(&:name)
+  end
+
+  # The sort doesn't add its association's table to references_values,
+  # which the aliased sort join wouldn't satisfy: an includes is still
+  # preloaded, not turned into an eager load (which can't be grouped).
+  test '::sort(:belongs_to_relationship => :column).includes(...) preloads' do
+    [Property.sort(landlord: :name), Property.sort(landlord: {name: :desc}).sort(addresses: :name)].each do |sorted|
+      query = sorted.includes(:addresses)
+
+      assert_equal [], query.references_values
+      assert_not query.eager_loading?
+      assert_equal sorted.map(&:name), query.map(&:name)
+      assert_equal [['a', 'c'], ['b'], []], query.sort_by(&:name).values_at(0, 2, 1).map { |p| p.addresses.map(&:name).sort }
+    end
   end
 
   # The aggregate is added when the query is built, so a singular sort's
@@ -228,9 +242,9 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      LEFT OUTER JOIN "companies" ON "companies"."id" = "landlords"."company_id"
-      ORDER BY "companies"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      LEFT OUTER JOIN "companies" "sort_companies" ON "sort_companies"."id" = "sort_landlords"."company_id"
+      ORDER BY "sort_companies"."name" ASC
     SQL
 
     assert_equal ['one', 'two', 'three'], query.map(&:name)
@@ -241,8 +255,8 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "landlords".* FROM "landlords"
-      LEFT OUTER JOIN "landlords" "parents_landlords" ON "parents_landlords"."id" = "landlords"."parent_id"
-      ORDER BY "parents_landlords"."name" ASC NULLS LAST
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "landlords"."parent_id"
+      ORDER BY "sort_landlords"."name" ASC NULLS LAST
     SQL
 
     assert_equal ['Bob', 'Alice'], query.map(&:name)
@@ -255,8 +269,8 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."active" = TRUE AND "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" DESC NULLS LAST
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."active" = TRUE AND "sort_landlords"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" DESC NULLS LAST
     SQL
 
     # one's landlord is inactive, so it sorts with three, which has none.
@@ -272,9 +286,9 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."name" = "properties"."landlord_name"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."name" = "properties"."landlord_name"
       GROUP BY "properties"."id"
-      ORDER BY MIN("landlords"."name") ASC
+      ORDER BY MIN("sort_landlords"."name") ASC
     SQL
   end
 
@@ -286,9 +300,9 @@ class SingularSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "deeds" "sort_deeds" ON "sort_deeds"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("deeds"."name") ASC
+      ORDER BY MIN("sort_deeds"."name") ASC
     SQL
 
     assert_equal 4, Property.left_outer_joins(:latest_deed).to_a.size
