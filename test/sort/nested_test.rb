@@ -602,5 +602,137 @@ class NestedSortTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::Sort::InvalidSort) { Account.sort(property: {landlord: {123 => :asc}}) }
   end
 
+  # Returns the block's result and the SQL of the queries it ran.
+  def queries
+    sqls = []
+    subscriber = ActiveSupport::Notifications.subscribe('sql.active_record') do |*, payload|
+      sqls << payload[:sql].gsub(/\s+/, ' ').strip unless %w[SCHEMA TRANSACTION].include?(payload[:name])
+    end
+    result = yield
+    [result, sqls]
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+  end
+
+  # A count of a relation sorted through a collection, anywhere in the
+  # path, is counted without the sort's joins, GROUP BY and order, as for
+  # one level.
+  test '::sort(:belongs_to => {:has_many => :column}).count counts without the sort' do
+    [
+      [6, Account.sort(property: {addresses: :name}), 'SELECT COUNT(*) FROM "accounts"'],
+      [6, Account.sort(property: {owner_account: :name}), 'SELECT COUNT(*) FROM "accounts"'],
+      [6, Account.sort({property: {views: :desc, addresses: :name}}, landlord: :name), 'SELECT COUNT(*) FROM "accounts"'],
+      [2, Company.sort(landlords: {parent: :name}), 'SELECT COUNT(*) FROM "companies"'],
+      [2, Company.sort(landlords: {properties: {addresses: :name}}), 'SELECT COUNT(*) FROM "companies"']
+    ].each do |expected, query, sql|
+      count, sqls = queries { query.count }
+
+      assert_equal expected, count
+      assert_equal query.to_a.size, count
+      assert_equal [sql], sqls
+      assert_equal [sql], queries { query.count(:all) }.last
+      assert_equal expected, query.async_count.value
+    end
+  end
+
+  test '::joins(...).sort(:has_many => {:has_many => :column}).count counts distinct records without the sort' do
+    query = Landlord.joins(properties: :addresses).where(addresses: {name: ['m', 'd', 'x']}).sort(properties: {addresses: :name})
+    count, sqls = queries { query.count }
+
+    assert_equal 3, count
+    assert_equal [<<-SQL.strip.gsub(/\s+/, ' ')], sqls
+      SELECT COUNT(DISTINCT "landlords"."id") FROM "landlords"
+      INNER JOIN "properties" ON "properties"."landlord_id" = "landlords"."id"
+      INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      WHERE "addresses"."name" IN ($1, $2, $3)
+    SQL
+  end
+
+  # resort clears a nested sort completely: its order, every join of its
+  # path, and its GROUP BY.
+  test '::sort(:belongs_to => {:has_many => :column}).resort clears the nested sort' do
+    query = Account.sort(property: {addresses: :name}).resort(:name)
+
+    assert_sql(<<-SQL, query)
+      SELECT "accounts".* FROM "accounts" ORDER BY "accounts"."name" ASC
+    SQL
+    assert_equal ['A', 'B', 'C', 'D', 'E', 'F'], query.map(&:name)
+    assert_empty query.sort_joins_values
+    assert_not query.sort_group_value
+    assert_not query.sorted_by_collection?
+
+    query = Company.sort(landlords: {properties: {addresses: :name}}).resort
+    assert_sql('SELECT "companies".* FROM "companies"', query)
+    assert_empty query.sort_joins_values
+    assert_not query.sort_group_value
+
+    query = Account.sort(property: {addresses: :name}).resort(property: {landlord: :name})
+    assert_sql(<<-SQL, query)
+      SELECT "accounts".* FROM "accounts"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "sort_properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC
+    SQL
+    assert_equal [{property: :landlord}], query.sort_joins_values
+    assert_not query.sort_group_value
+  end
+
+  # A calculation grouped by the caller is Rails' own on the relation
+  # without a nested collection sort, which it recognises at any depth,
+  # including a singular column aggregated beside the collection.
+  test '::sort(:belongs_to => {:has_many => :column}).group(...) calculates without the sort' do
+    [
+      [Account.sort(property: {addresses: :name}).group(:name), Account.group(:name)],
+      [Account.sort(property: {addresses: {name: :desc}}).group(:property_id), Account.group(:property_id)],
+      [Account.sort({property: {views: :desc, addresses: :name}}, :name).group(:name), Account.order(:name).group(:name)],
+      [Account.sort(property: {owner_account: :name}).group(:landlord_id), Account.group(:landlord_id)],
+      [Company.sort(landlords: {parent: :name}).group(:name), Company.group(:name)],
+      [Landlord.sort(properties: {tags: :name}).group(:company_id), Landlord.group(:company_id)]
+    ].each do |query, plain|
+      [->(r) { r.count }, ->(r) { r.count(:id) }, ->(r) { r.sum(:id) }, ->(r) { r.async_count.value }].each do |calculation|
+        expected, expected_sqls = queries { calculation.(plain) }
+        result, sqls = queries { calculation.(query) }
+
+        assert_kind_of Hash, result
+        assert_equal expected, result, query.to_sql
+        assert_equal expected_sqls, sqls, query.to_sql
+        assert_no_match(/sort_/, sqls.join)
+      end
+    end
+
+    counts, sqls = queries { Account.sort(property: {addresses: :name}).group(:name).count }
+    assert_equal({'A' => 1, 'B' => 1, 'C' => 1, 'D' => 1, 'E' => 1, 'F' => 1}, counts)
+    assert_equal ['SELECT COUNT(*) AS "count_all", "accounts"."name" AS "accounts_name" FROM "accounts" GROUP BY "accounts"."name"'], sqls
+  end
+
+  # The tables of a nested sort's path are the sort's own (aliased
+  # sort_<table>), so a condition on any of them needs the caller's join.
+  test '::sort(:belongs_to => {:has_many => :column}) with a condition on a sorted table needs the caller\'s join' do
+    assert_undefined_table { Account.sort(property: {addresses: :name}).where.not(addresses: {id: nil}).to_a }
+    assert_undefined_table { Account.sort(property: {addresses: :name}).where.not(addresses: {id: nil}).count }
+    assert_undefined_table { Account.sort(property: {addresses: :name}).where.not(addresses: {id: nil}).group(:name).count }
+    assert_undefined_table { Account.sort(property: {addresses: :name}).where(properties: {name: 'one'}).to_a }
+    assert_undefined_table { Account.sort(property: {landlord: :name}).where(landlords: {name: 'Bob'}).to_a }
+
+    query = Account.left_joins(property: :addresses).sort({property: {addresses: :name}}, :name).where.not(addresses: {id: nil})
+    assert_sql(<<-SQL, query)
+      SELECT "accounts".* FROM "accounts"
+      LEFT OUTER JOIN "properties" ON "properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties" "sort_properties" ON "sort_properties"."id" = "accounts"."property_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "sort_properties"."id"
+      WHERE "addresses"."id" IS NOT NULL
+      GROUP BY "accounts"."id"
+      ORDER BY MIN("sort_addresses"."name") ASC, "accounts"."name" ASC
+    SQL
+    assert_equal ['A', 'F', 'E', 'B'], query.map(&:name)
+    assert_equal 4, query.count
+    assert_equal Account.left_joins(property: :addresses).where.not(addresses: {id: nil}).group(:name).count,
+      Account.left_joins(property: :addresses).sort(property: {addresses: :name}).where.not(addresses: {id: nil}).group(:name).count
+
+    query = Account.left_joins(property: :landlord).sort({property: {landlord: :name}}, :name).where(landlords: {name: 'Bob'})
+    assert_equal ['A', 'F'], query.map(&:name)
+    assert_equal 2, query.count
+  end
 
 end
