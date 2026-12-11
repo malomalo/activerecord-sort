@@ -121,9 +121,8 @@ module ActiveRecord
     # sort_<table> so nothing else in the query refers to it. Other code
     # inspecting a relation's joins never mistakes the sort's for the
     # caller's, and the sort always ranks a record by every associated
-    # row. Stored in the
-    # relation's values like Rails' own, so spawn, clone and except carry
-    # it; Merger carries it through merge.
+    # row. Stored in the relation's values like Rails' own, so spawn,
+    # clone and except carry it; Merger carries it through merge.
     def sort_joins_values
       @values.fetch(:sort_joins, QueryMethods::FROZEN_EMPTY_ARRAY)
     end
@@ -306,10 +305,11 @@ module ActiveRecord
     # sort_<table>, numbered when a query joins a table more than once (a
     # second belongs_to to the same model, a scoped has_many, two sorts by
     # the same table) — and which number a join gets depends on every join
-    # in the final query, so the sort can't name the table up front. This stands in for the column until
-    # the query is built, when JoinAliases swaps in the association's
-    # actual table. The reflection is part of its identity, so sorts on two
-    # associations to the same table aren't deduplicated as one.
+    # in the final query, so the sort can't name the table up front. This
+    # stands in for the column until the query is built, when JoinAliases
+    # swaps in the association's actual table. The reflection is part of
+    # its identity, so sorts on two associations to the same table aren't
+    # deduplicated as one.
     class JoinedAttribute < Arel::Attributes::Attribute
       attr_reader :reflection
 
