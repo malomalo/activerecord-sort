@@ -328,12 +328,13 @@ module ActiveRecord
       end
     end
 
-    # Extends the alias tracker the sort's joins are built with, so every
-    # table they join, the association's and any join table or through
-    # table, is aliased "sort_<table>", numbered as Rails numbers its own
-    # aliases when the name is already taken. Rails would use the table's
-    # own name when the query hasn't joined it yet.
-    module SortAliasTracker
+    # The alias tracker the sort's joins are built with, so every table
+    # they join, the association's and any join table or through table, is
+    # aliased "sort_<table>", numbered as Rails numbers its own aliases when
+    # the name is already taken. Rails would use the table's own name when
+    # the query hasn't joined it yet. AliasTracker.create builds it with
+    # new, so SortAliasTracker.create returns one of these.
+    class SortAliasTracker < ActiveRecord::Associations::AliasTracker
       def aliased_table_for(arel_table, table_name = nil)
         aliased_name = table_alias_for("sort_#{table_name || arel_table.name}")
         count = aliases[aliased_name] += 1
@@ -405,7 +406,8 @@ module ActiveRecord
         return join_sources if sort_joins_values.empty?
 
         join_dependency = construct_join_dependency(sort_joins_values, Arel::Nodes::OuterJoin)
-        tracker = alias_tracker(join_sources.dup, aliases).extend(SortAliasTracker)
+        # As Relation#alias_tracker, with the sort's tracker.
+        tracker = SortAliasTracker.create(model.connection_pool, table.name, join_sources.dup, aliases)
         join_sources.concat(join_dependency.join_constraints([], tracker, []))
         @sort_join_dependencies&.push(join_dependency)
         join_sources
