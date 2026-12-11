@@ -60,8 +60,11 @@ class CalculationsSortTest < ActiveSupport::TestCase
     assert_equal 3, Property.sort(tags: {name: :asc}).count
   end
 
+  # A condition on the sorted association's table needs the caller's own
+  # join of it; the sort's join is private to the sort.
   test '::sort(:habtm_relationship => :column).where(...).count applies the conditions' do
-    assert_equal 2, Property.sort(tags: {name: :asc}).where.not(tags: {id: nil}).count
+    assert_equal 2, Property.left_joins(:tags).sort(tags: {name: :asc}).where.not(tags: {id: nil}).count
+    assert_undefined_table { Property.sort(tags: {name: :asc}).where.not(tags: {id: nil}).count }
   end
 
   # Aggregates are computed over the records, not the sort's grouped and
@@ -177,7 +180,6 @@ class CalculationsSortTest < ActiveSupport::TestCase
     query = Property.sort(addresses: :id)
 
     {
-      [:async_count]           => [3, 'COUNT(*)'],
       [:async_count, :views]   => [3, 'COUNT("properties"."views")'],
       [:async_sum, :views]     => [60, 'SUM("properties"."views")'],
       [:async_average, :views] => [20, 'AVG("properties"."views")'],
@@ -194,11 +196,23 @@ class CalculationsSortTest < ActiveSupport::TestCase
       assert_sql(<<-SQL, queries[0][0])
         SELECT #{aggregate} FROM "properties"
         WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
-        LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
         GROUP BY "properties"."id"
-        ORDER BY MIN("addresses"."id") ASC)
+        ORDER BY MIN("sort_addresses"."id") ASC)
       SQL
     end
+  end
+
+  # A count of the records is computed without the sort (see count_test.rb).
+  test '::sort(:has_many_relationship => :column).async_count returns a promise of the count without the sort' do
+    promise = nil
+    queries = select_alls { promise = Property.sort(addresses: :id).async_count }
+
+    assert promise.is_a?(ActiveRecord::Promise)
+    assert_equal 3, promise.value
+    assert_equal 1, queries.size
+    assert_equal true, queries[0][1]
+    assert_sql('SELECT COUNT(*) FROM "properties"', queries[0][0])
   end
 
   test '::sort(:has_many_relationship => :column).limit(...) async calculations aggregate over the limited records' do

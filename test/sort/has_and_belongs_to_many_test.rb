@@ -38,10 +38,10 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC
     SQL
 
     assert_equal ['multi', 'single', 'untagged'], query.map(&:name)
@@ -52,10 +52,10 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("tags"."name") DESC
+      ORDER BY MAX("sort_tags"."name") DESC
     SQL
 
     assert_equal ['untagged', 'multi', 'single'], query.map(&:name)
@@ -66,10 +66,10 @@ class HasAndBelongsToManySortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("tags"."name") DESC NULLS LAST
+      ORDER BY MAX("sort_tags"."name") DESC NULLS LAST
     SQL
 
     assert_equal ['multi', 'single', 'untagged'], query.map(&:name)
