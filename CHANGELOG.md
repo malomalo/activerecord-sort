@@ -4,6 +4,11 @@
 
 ### Breaking changes
 
+- **`ActiveRecord::Sort::InvalidSort` is now `ActiveRecord::InvalidSort`,**
+  next to activerecord-filter's `ActiveRecord::InvalidFilter`. It is still a
+  subclass of `ActiveRecord::StatementInvalid`. The old name is removed;
+  rescue `ActiveRecord::InvalidSort` instead.
+
 - **A sort's joins are private to the sort.** The tables a relation sort
   joins are now always aliased `sort_<table>` (`sort_<table>_2`, ... if the
   query already uses the name), where before they kept the table's own name

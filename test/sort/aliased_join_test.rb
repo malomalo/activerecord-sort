@@ -267,7 +267,7 @@ class AliasedJoinSortTest < ActiveSupport::TestCase
   test '::sort(:relationship => :column) without the join raises' do
     query = Property.joins(:landlord).order(*Property.sort(manager: :name).order_values)
 
-    assert_raises(ActiveRecord::Sort::InvalidSort) { query.to_sql }
+    assert_raises(ActiveRecord::InvalidSort) { query.to_sql }
   end
 
   # The sort's joins are always aliased sort_<table>, the join table of a

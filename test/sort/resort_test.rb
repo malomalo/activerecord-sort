@@ -59,7 +59,7 @@ class ResortTest < ActiveSupport::TestCase
   end
 
   test '#resort raises InvalidSort like #sort' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) { Property.order(:name).resort(:nonexistent) }
+    assert_raises(ActiveRecord::InvalidSort) { Property.order(:name).resort(:nonexistent) }
   end
 
 end
