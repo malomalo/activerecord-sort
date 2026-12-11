@@ -34,12 +34,6 @@ class SortTest < ActiveSupport::TestCase
     assert_kind_of ActiveRecord::InvalidSort, error
   end
 
-  test 'ActiveRecord::Sort::InvalidSort is a deprecated name for InvalidSort' do
-    assert_deprecated(/InvalidSort is deprecated/, ActiveRecord.deprecator) do
-      assert_same ActiveRecord::InvalidSort, ActiveRecord::Sort::InvalidSort
-    end
-  end
-
   test '::sort(:random)' do
     assert_equal('SELECT "properties".* FROM "properties" ORDER BY RANDOM()', Property.sort(:random).to_sql.gsub(/\s+/, ' '))
   end

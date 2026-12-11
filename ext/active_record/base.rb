@@ -18,11 +18,6 @@ module ActiveRecord
   # QueryMethods.public_instance_methods(false) — which Rails' own
   # delegation tests assert against — while relations still respond to them.
   module Sort
-    include ActiveSupport::Deprecation::DeprecatedConstantAccessor
-
-    # Deprecated: use ActiveRecord::InvalidSort. Removed in the next major.
-    deprecate_constant :InvalidSort, 'ActiveRecord::InvalidSort',
-      deprecator: ActiveRecord.deprecator
 
     # ordering:
     # :id
