@@ -86,14 +86,32 @@ module ActiveRecord
     # joins and group exist only for its order. Merging a relation that
     # reorders or unscopes the order does the same, since Rails' Merger
     # calls these.
-    def reorder!(*args) # :nodoc:
-      clear_sort!
-      super
+    #
+    # Rails 8.2+ routes reorder, reorder!, unscope, unscope! and Merger
+    # through _reorder! and _unscope!, which take the arguments as one
+    # Array; earlier Rails goes through reorder! and unscope!.
+    if QueryMethods.method_defined?(:_reorder!)
+      def _reorder!(args) # :nodoc:
+        clear_sort!
+        super
+      end
+    else
+      def reorder!(*args) # :nodoc:
+        clear_sort!
+        super
+      end
     end
 
-    def unscope!(*args) # :nodoc:
-      clear_sort! if args.include?(:order)
-      super
+    if QueryMethods.method_defined?(:_unscope!)
+      def _unscope!(args) # :nodoc:
+        clear_sort! if args.include?(:order)
+        super
+      end
+    else
+      def unscope!(*args) # :nodoc:
+        clear_sort! if args.include?(:order)
+        super
+      end
     end
 
     # Normalizes per-column sort options into [direction, nulls]. A blank
