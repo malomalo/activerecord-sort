@@ -4,6 +4,16 @@
 
 ### Breaking changes
 
+- **`reorder` and `unscope(:order)` clear the sort,** as `#resort` does:
+  its joins and the `GROUP BY` a collection sort adds go with its order.
+  This also applies when merging in a relation that reorders or unscopes
+  its order, and to Rails' own internal calls (`find_each`/`in_batches`,
+  `cache_key`). `Property.sort(tags: :name).reorder(:name)` was
+  `... LEFT OUTER JOIN properties_tags sort_properties_tags ... LEFT OUTER
+  JOIN tags sort_tags ... GROUP BY properties.id ORDER BY properties.name`.
+  It is now `... ORDER BY properties.name`. The relation's own joins and
+  group stay. `except(:order)` still drops only the order.
+
 - **`ActiveRecord::Sort::InvalidSort` is now `ActiveRecord::InvalidSort`,**
   next to activerecord-filter's `ActiveRecord::InvalidFilter`. It is still a
   subclass of `ActiveRecord::StatementInvalid`. The old name is removed;
