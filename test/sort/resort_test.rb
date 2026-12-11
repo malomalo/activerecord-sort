@@ -46,9 +46,9 @@ class ResortTest < ActiveSupport::TestCase
   test '#resort with a relation replaces an existing order' do
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), Property.order(:name).resort(addresses: :id).to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."id") ASC
+      ORDER BY MIN("sort_addresses"."id") ASC
     SQL
   end
 

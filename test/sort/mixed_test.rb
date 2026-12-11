@@ -106,11 +106,11 @@ class MixedSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "deeds" ON "deeds"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
+      LEFT OUTER JOIN "deeds" "sort_deeds" ON "sort_deeds"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC, MAX("deeds"."name") DESC
+      ORDER BY MIN("sort_tags"."name") ASC, MAX("sort_deeds"."name") DESC
     SQL
 
     assert_equal ['zebra', 'acorn'], query.map(&:name)
@@ -121,10 +121,9 @@ class MixedSortTest < ActiveSupport::TestCase
     assert_equal ['acorn', 'zebra'], names
   end
 
-  # Two relation sorts each append a GROUP BY on the primary key; they
-  # collapse to one, so the aggregate override still sees group_values ==
-  # [pk] and count returns the record count (2) rather than a per-group
-  # Hash or a total inflated by the tag/address join fan-out.
+  # Two relation sorts each group by the primary key; the query has one
+  # GROUP BY, and count returns the record count (2) rather than a
+  # per-group Hash or a total inflated by the tag/address join fan-out.
   test '::sort mixing multiple relations counts each record once' do
     assert_equal 2, Property.sort(tags: {name: :asc}, addresses: {name: :asc}).count
   end

@@ -114,6 +114,16 @@ class ActiveSupport::TestCase
   end
 
 
+  # Asserts the block raises because its query refers to a table nothing
+  # joins, as a query referring to the tables only a sort joins does. Run
+  # in a savepoint so the test's transaction carries on after the error.
+  def assert_undefined_table(&block)
+    error = assert_raises(ActiveRecord::StatementInvalid) do
+      ActiveRecord::Base.transaction(requires_new: true, &block)
+    end
+    assert_kind_of PG::UndefinedTable, error.cause
+  end
+
   # Assert +query+'s SQL is +expected+, ignoring differences in whitespace
   def assert_sql(expected, query)
     assert_equal(expected.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
