@@ -2,9 +2,36 @@
 
 ## [Unreleased]
 
-### Changed
+### Breaking changes
 
-- **Behaviour change:** a calculation the caller groups (`group(...)` with
+- **A sort's joins are private to the sort.** The tables a relation sort
+  joins are now always aliased `sort_<table>` (`sort_<table>_2`, ... if the
+  query already uses the name), where before they kept the table's own name
+  unless the caller had joined the same table:
+  `Property.sort(tags: :name)` is `... LEFT OUTER JOIN properties_tags
+  sort_properties_tags ON sort_properties_tags.property_id = properties.id
+  LEFT OUTER JOIN tags sort_tags ON sort_tags.id =
+  sort_properties_tags.tag_id GROUP BY properties.id ORDER BY
+  MIN(sort_tags.name) ASC`. A sort only orders: a condition, `order`,
+  `select`, `group` or `having` that refers to the sorted association's
+  table now has to come from a join of the caller's (`joins`, `left_joins`,
+  or activerecord-filter's `filter`). Without one,
+  `Property.sort(tags: :name).where.not(tags: {id: nil})` raises
+  `ActiveRecord::StatementInvalid` (`missing FROM-clause entry for table
+  "tags"`) the same way for `to_a`, `count` and grouped calculations, where
+  before it loaded through the sort's join. This is what lets `count` and
+  grouped calculations drop the sort's joins (below) without changing which
+  records they see.
+
+  **Migrating:** if you filter, order, select or group on a sorted
+  association's table, join it yourself:
+  `Property.left_joins(:tags).sort(tags: :name).where.not(tags: {id: nil})`.
+  Your join decides which records are returned, and the sort's own join
+  still ranks each by all of its associated rows. An unqualified column only
+  the sort's table has (`where('tag_id IS NOT NULL')`) isn't caught by the
+  alias: loading resolves it against the sort's join, while `count` raises.
+  Qualify it with a table you join.
+- A calculation the caller groups (`group(...)` with
   `count`, `count(:column)`, `sum`, `average`, `minimum` or `maximum`, and
   their `async_` forms) on a relation sorted by a collection is now computed
   without the sort, as Rails computes it on the relation without the sort.
@@ -18,13 +45,15 @@
   count_all, properties.name AS properties_name FROM properties GROUP BY
   properties.name`, keyed by `name`, the same as
   `Property.group(:name).count`. The caller's joins, conditions, `having`,
-  `order` and `limit` are kept. A condition on a table only the sort joins
-  (`where.not(tags: {id: nil})`, `where("tags.name = ...")`), or a caller's
-  order the caller's group doesn't cover (`reorder(:id)` with
-  `group(:name)`), now raises, as it does on the relation without the sort.
+  `order` and `limit` are kept. A caller's order the caller's group doesn't
+  cover (`reorder(:id)` with `group(:name)`) now raises, as it does on the
+  relation without the sort.
   A caller's group by the primary key counts as the caller's group too:
   `Property.group(:id).sort(tags: :name).count` is now
   `Property.group(:id).count`, a Hash, not the record count.
+
+### Changed
+
 - A collection sort's `GROUP BY` the primary key is no longer added to
   `group_values`. Like the sort's joins, it's recorded apart
   (`sort_group_value`) and added when the query is built, after the
@@ -53,13 +82,8 @@
   - A page (`limit`, `offset`) is counted over the window without the
     order, of distinct records when there's a join of the caller's:
     `SELECT COUNT(*) FROM (SELECT 1 FROM accounts LIMIT 25 OFFSET 50)`.
-  - The sort's joins are dropped only when every condition is on a column
-    of the model's own table (`where(name: ...)`, `where.not(...)`, or a
-    semi-join `where(id: subquery)`) and every join of the caller's is an
-    association. Anything else (a condition on another table, such as
-    `where.not(tags: {id: nil})`, a SQL string condition, an `or`, a SQL
-    string or Arel join) keeps the sort's joins, still without the
-    `GROUP BY` and `ORDER BY`, and counts `DISTINCT` primary keys.
+  - The sort's joins are always dropped: nothing else in the query can
+    refer to them (see Breaking changes).
   - A relation with a `having`, a `lock` or a `distinct_on` is counted as
     before (one with the caller's own `group`: see above). So are `count(:column)`, `sum`,
     `average`, `minimum` and `maximum`, which depend on which records a

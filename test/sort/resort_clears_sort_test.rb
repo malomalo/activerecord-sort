@@ -92,8 +92,8 @@ class ResortClearsSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "landlords" ON "landlords"."id" = "properties"."landlord_id"
-      ORDER BY "landlords"."name" ASC
+      LEFT OUTER JOIN "landlords" "sort_landlords" ON "sort_landlords"."id" = "properties"."landlord_id"
+      ORDER BY "sort_landlords"."name" ASC
     SQL
     assert_equal %w[a b c], query.map(&:name)
     assert_equal [:landlord], query.sort_joins_values
@@ -104,9 +104,9 @@ class ResortClearsSortTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."name") DESC
+      ORDER BY MAX("sort_addresses"."name") DESC
     SQL
     assert_equal %w[c a b], query.map(&:name)
     assert_equal [:addresses], query.sort_joins_values
@@ -208,21 +208,21 @@ class ResortClearsSortTest < ActiveSupport::TestCase
     query = Property.sort(tags: :name).sort(:name)
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC, "properties"."name" ASC
+      ORDER BY MIN("sort_tags"."name") ASC, "properties"."name" ASC
     SQL
     assert_equal %w[a b c], query.map(&:name)
 
     query = Property.sort(tags: :name).sort(addresses: :name)
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC, MIN("addresses"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC, MIN("sort_addresses"."name") ASC
     SQL
     assert_equal %w[a b c], query.map(&:name)
     assert_empty query.group_values

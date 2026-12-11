@@ -60,8 +60,11 @@ class CalculationsSortTest < ActiveSupport::TestCase
     assert_equal 3, Property.sort(tags: {name: :asc}).count
   end
 
+  # A condition on the sorted association's table needs the caller's own
+  # join of it; the sort's join is private to the sort.
   test '::sort(:habtm_relationship => :column).where(...).count applies the conditions' do
-    assert_equal 2, Property.sort(tags: {name: :asc}).where.not(tags: {id: nil}).count
+    assert_equal 2, Property.left_joins(:tags).sort(tags: {name: :asc}).where.not(tags: {id: nil}).count
+    assert_undefined_table { Property.sort(tags: {name: :asc}).where.not(tags: {id: nil}).count }
   end
 
   # Aggregates are computed over the records, not the sort's grouped and
@@ -193,9 +196,9 @@ class CalculationsSortTest < ActiveSupport::TestCase
       assert_sql(<<-SQL, queries[0][0])
         SELECT #{aggregate} FROM "properties"
         WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
-        LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
         GROUP BY "properties"."id"
-        ORDER BY MIN("addresses"."id") ASC)
+        ORDER BY MIN("sort_addresses"."id") ASC)
       SQL
     end
   end

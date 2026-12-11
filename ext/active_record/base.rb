@@ -117,10 +117,11 @@ module ActiveRecord
     # The associations a relation sort joins. They're kept apart from
     # joins_values and left_outer_joins_values, which hold only the joins
     # the caller asked for: the sort adds its own LEFT OUTER JOIN of each
-    # when the query is built (see JoinAliases#build_joins), aliased if the
-    # caller joined the same association, so other code inspecting a
-    # relation's joins never mistakes the sort's for the caller's, and the
-    # sort always ranks a record by every associated row. Stored in the
+    # when the query is built (see JoinAliases#build_joins), aliased
+    # sort_<table> so nothing else in the query refers to it. Other code
+    # inspecting a relation's joins never mistakes the sort's for the
+    # caller's, and the sort always ranks a record by every associated
+    # row. Stored in the
     # relation's values like Rails' own, so spawn, clone and except carry
     # it; Merger carries it through merge.
     def sort_joins_values
@@ -296,11 +297,11 @@ module ActiveRecord
   end
 
   module Sort
-    # A column of a sorted association. Rails aliases a table it joins more
-    # than once — a second belongs_to to the same model, a scoped has_many,
-    # a self-join, or a table the caller already joined — and which join
-    # gets the alias depends on every join in the final query, so the sort
-    # can't name the table up front. This stands in for the column until
+    # A column of a sorted association. The sort's joins are aliased
+    # sort_<table>, numbered when a query joins a table more than once (a
+    # second belongs_to to the same model, a scoped has_many, two sorts by
+    # the same table) — and which number a join gets depends on every join
+    # in the final query, so the sort can't name the table up front. This stands in for the column until
     # the query is built, when JoinAliases swaps in the association's
     # actual table. The reflection is part of its identity, so sorts on two
     # associations to the same table aren't deduplicated as one.
@@ -319,6 +320,20 @@ module ActiveRecord
 
       def hash
         [super, reflection].hash
+      end
+    end
+
+    # Extends the alias tracker the sort's joins are built with, so every
+    # table they join, the association's and any join table or through
+    # table, is aliased "sort_<table>", numbered as Rails numbers its own
+    # aliases when the name is already taken. Rails would use the table's
+    # own name when the query hasn't joined it yet.
+    module SortAliasTracker
+      def aliased_table_for(arel_table, table_name = nil)
+        aliased_name = table_alias_for("sort_#{table_name || arel_table.name}")
+        count = aliases[aliased_name] += 1
+        aliased_name = "#{truncate(aliased_name)}_#{count}" if count > 1
+        arel_table.alias(aliased_name)
       end
     end
 
@@ -369,18 +384,24 @@ module ActiveRecord
       # Adds the sort's LEFT OUTER JOINs after every other join, as a join
       # dependency of their own: Rails would fold them into a join of the
       # same association the caller asked for, which may be filtered (or
-      # an INNER JOIN), and the sort has to see every associated row. The
-      # alias tracker starts from all the joins already built, so a table
-      # joined before — by the caller, an eager load, or a string join —
-      # gets the sort's join aliased instead. The tracker gets a copy of
-      # the joins, as it counts them lazily and the sort's are added to
-      # join_sources after.
+      # an INNER JOIN), and the sort has to see every associated row.
+      #
+      # The sort's joins are private to the sort: every table they join is
+      # aliased "sort_<table>" (see SortAliasTracker), so a condition,
+      # select, order or group that refers to a table has to come from a
+      # join of the caller's, and the sort's joins can be dropped from a
+      # calculation without changing which records it sees. The alias
+      # tracker starts from all the joins already built, so an alias
+      # already taken there gets a number ("sort_tags_2"). The tracker gets
+      # a copy of the joins, as it counts them lazily and the sort's are
+      # added to join_sources after.
       def build_joins(join_sources, aliases = nil, *)
         join_sources = super
         return join_sources if sort_joins_values.empty?
 
         join_dependency = construct_join_dependency(sort_joins_values, Arel::Nodes::OuterJoin)
-        join_sources.concat(join_dependency.join_constraints([], alias_tracker(join_sources.dup, aliases), []))
+        tracker = alias_tracker(join_sources.dup, aliases).extend(SortAliasTracker)
+        join_sources.concat(join_dependency.join_constraints([], tracker, []))
         @sort_join_dependencies&.push(join_dependency)
         join_sources
       end
@@ -518,8 +539,8 @@ module ActiveRecord
       # The sort orders records, which a grouped calculation doesn't return,
       # and with the sort's joins and GROUP BY each group would be counted
       # once per record and associated row, keyed by more columns than
-      # Rails' group_values say. A condition on a table only the sort
-      # joined can't be kept without them, so it raises.
+      # Rails' group_values say. Nothing else can refer to the sort's joins
+      # (see JoinAliases#build_joins), so dropping them changes nothing else.
       def calculate_without_sort(operation, column_name)
         relation = except(:sort_joins, :sort_group)
         relation.order_values = order_values.reject { |order| sort_join_order?(order) }
@@ -551,10 +572,11 @@ module ActiveRecord
         :create_with, :skip_query_cache, :annotate, :optimizer_hints
       ].freeze
 
-      # The values a count without the sort drops: the sort's ORDER BY and
-      # GROUP BY, and the select list and DISTINCT, as the count picks
-      # its own (the override counted the primary keys too).
-      COUNT_WITHOUT_SORT_SKIPS = [:select, :distinct, :order, :reordering, :reverse_order, :group, :sort_group].freeze
+      # The values a count without the sort drops: the sort's joins, ORDER
+      # BY and GROUP BY, and the select list and DISTINCT, as the count
+      # picks its own (the override counted the primary keys too). Nothing
+      # else can refer to the sort's joins (see JoinAliases#build_joins).
+      COUNT_WITHOUT_SORT_SKIPS = [:select, :distinct, :order, :reordering, :reverse_order, :group, :sort_group, :sort_joins].freeze
 
       # Whether a count goes through #count_without_sort: a count of the
       # records (not count(:col)) on a relation sorted by a collection and
@@ -588,40 +610,15 @@ module ActiveRecord
       # The primary keys are counted DISTINCT when anything else could
       # repeat a record's row: a join of the caller's (joins,
       # left_outer_joins, an eager load) or a FROM.
-      #
-      # The sort's joins are only dropped when nothing else could refer to
-      # them (see #count_needs_sort_joins?). Otherwise they're kept, without
-      # the GROUP BY and ORDER BY, and the primary keys counted DISTINCT.
       def count_without_sort
         relation = except(*COUNT_WITHOUT_SORT_SKIPS)
-
-        if count_needs_sort_joins?
+        if joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
+            eager_load_values.any? || !from_clause.empty?
           relation = relation.distinct
-        else
-          relation = relation.except(:sort_joins)
-          if joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
-              eager_load_values.any? || !from_clause.empty?
-            relation = relation.distinct
-          end
         end
 
         relation.async! if @async
         relation.calculate(:count, relation.distinct_value ? model.primary_key : :all)
-      end
-
-      # Whether a count without the sort keeps the sort's joins: unless
-      # every condition is plainly on the model's own table (a column of it
-      # on the left, as in where(name: ...) or a semi-join
-      # where(id: subquery)), and every join of the caller's is an
-      # association, a condition or join might refer to a table only the
-      # sort joins (where.not(tags: {id: nil}), where('tags.name = ...')).
-      def count_needs_sort_joins?
-        (joins_values + left_outer_joins_values).any? { |join| !join.is_a?(Symbol) && !join.is_a?(Hash) } ||
-          where_clause.send(:predicates).any? do |predicate|
-            predicate = predicate.expr while predicate.is_a?(Arel::Nodes::Not) || predicate.is_a?(Arel::Nodes::Grouping)
-            !(predicate.respond_to?(:left) && predicate.left.is_a?(Arel::Attributes::Attribute) &&
-              predicate.left.relation == model.arel_table)
-          end
       end
 
       # Whether a calculation goes through the override above rather than

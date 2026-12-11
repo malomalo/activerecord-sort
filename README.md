@@ -61,8 +61,8 @@ join gives each record at most one row:
 ```ruby
 Property.sort(landlord: :name).to_sql
 # => "SELECT properties.* FROM properties
-# => "   LEFT OUTER JOIN landlords ON landlords.id = properties.landlord_id
-# => "   ORDER BY landlords.name ASC"
+# => "   LEFT OUTER JOIN landlords sort_landlords ON sort_landlords.id = properties.landlord_id
+# => "   ORDER BY sort_landlords.name ASC"
 ```
 
 Any other association (`has_many`, `has_and_belongs_to_many`, `has_one`, or a
@@ -79,41 +79,61 @@ a `NULL` sort key; where `NULL`s land is database-dependent, so pass
 ```ruby
 Property.sort(addresses: :id).to_sql
 # => "SELECT properties.* FROM properties
-# => "   LEFT OUTER JOIN addresses ON addresses.property_id = properties.id
+# => "   LEFT OUTER JOIN addresses sort_addresses ON sort_addresses.property_id = properties.id
 # => "   GROUP BY properties.id
-# => "   ORDER BY MIN(addresses.id) ASC"
+# => "   ORDER BY MIN(sort_addresses.id) ASC"
 
 Property.sort(addresses: {id: :desc}).to_sql
-# => "...ORDER BY MAX(addresses.id) DESC"
+# => "...ORDER BY MAX(sort_addresses.id) DESC"
 
 Property.sort(addresses: {id: {asc: :nulls_first}}).to_sql
-# => "...ORDER BY MIN(addresses.id) ASC NULLS FIRST"
+# => "...ORDER BY MIN(sort_addresses.id) ASC NULLS FIRST"
 
 Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 # => "SELECT properties.* FROM properties
+# => "   LEFT OUTER JOIN properties_tags sort_properties_tags ON sort_properties_tags.property_id = properties.id
+# => "   LEFT OUTER JOIN tags sort_tags ON sort_tags.id = sort_properties_tags.tag_id
+# => "   GROUP BY properties.id
+# => "   ORDER BY MIN(sort_tags.name) ASC"
+```
+
+### The sort's joins are its own
+
+A sort only orders. The tables it joins are aliased `sort_<table>` (numbered,
+`sort_<table>_2`, if the query already uses the name), so nothing else in the
+query can refer to them: a condition, `order`, `select`, `group` or `having` on
+the sorted association's table has to come from a join of your own (`joins`,
+`left_joins`, or activerecord-filter's `filter`). Without one it raises, the
+same way for loading the records, `count` and grouped calculations:
+
+```ruby
+Property.sort(tags: :name).where.not(tags: {id: nil}).to_a
+# => raises ActiveRecord::StatementInvalid (missing FROM-clause entry for table "tags")
+
+Property.left_joins(:tags).sort(tags: :name).where.not(tags: {id: nil}).to_sql
+# => "SELECT properties.* FROM properties
 # => "   LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
 # => "   LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
+# => "   LEFT OUTER JOIN properties_tags sort_properties_tags ON sort_properties_tags.property_id = properties.id
+# => "   LEFT OUTER JOIN tags sort_tags ON sort_tags.id = sort_properties_tags.tag_id
+# => "   WHERE tags.id IS NOT NULL
 # => "   GROUP BY properties.id
-# => "   ORDER BY MIN(tags.name) ASC"
+# => "   ORDER BY MIN(sort_tags.name) ASC"
 ```
+
+Your join decides which records are returned; the sort's own join ranks each
+record by all of its associated rows, not only the ones your conditions match.
+
+An unqualified column name that only a sort's table has (`where('tag_id IS NOT
+NULL')`) isn't caught by the alias: PostgreSQL resolves it against the sort's
+join when the records are loaded, but `count` and grouped calculations, which
+drop the sort's joins, raise. Qualify it with a table you join yourself.
 
 The sort adds its join itself when the query is built, so it isn't listed in
 the relation's `joins_values` or `left_outer_joins_values`, which keep only the
 joins you asked for. The same goes for its `GROUP BY`, which isn't listed in
 `group_values` (`sort_group_value` says whether the sort adds it); if you group
-by the primary key yourself, the query groups by it once. If you join the same association yourself, the sort still
-uses a join of its own, aliased, and ranks each record by all of its associated
-rows; your join only decides which records are returned:
-
-```ruby
-Property.joins(:addresses).where(addresses: {name: 'x'}).sort(addresses: :id).to_sql
-# => "SELECT properties.* FROM properties
-# => "   INNER JOIN addresses ON addresses.property_id = properties.id
-# => "   LEFT OUTER JOIN addresses addresses_properties ON addresses_properties.property_id = properties.id
-# => "   WHERE addresses.name = 'x'
-# => "   GROUP BY properties.id
-# => "   ORDER BY MIN(addresses_properties.id) ASC"
-```
+by the primary key yourself, the query groups by it once.
 
 A relation sort is order-only — it never adds or removes records — so
 aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
@@ -134,25 +154,10 @@ Property.joins(:addresses).sort(tags: :name).count
 # => "   INNER JOIN addresses ON addresses.property_id = properties.id"
 ```
 
-The sort's joins are dropped only when every condition is on a column of the
-model's own table (`where(name: ...)`, or `where(id: subquery)`) and every
-join of yours is an association. Otherwise (`where.not(tags: {id: nil})`, a
-SQL string condition or join, an `or`) the count keeps the sort's joins and
-counts distinct records:
-
-```ruby
-Property.sort(tags: :name).where.not(tags: {id: nil}).count
-# => "SELECT COUNT(DISTINCT properties.id) FROM properties
-# => "   LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
-# => "   LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
-# => "   WHERE tags.id IS NOT NULL"
-```
-
 A calculation you group yourself (`group(:name).count`, `group(:name).sum(:views)`)
 is computed without a collection sort at all, as Rails computes it on the
 relation without the sort: grouped by your columns only, each record counted
-once. A condition on a table only the sort joins can't be kept without the
-sort's join, so it raises:
+once:
 
 ```ruby
 Property.sort(tags: :name).group(:name).count

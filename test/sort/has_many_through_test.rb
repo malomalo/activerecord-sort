@@ -43,10 +43,10 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+      LEFT OUTER JOIN "leases" "sort_leases" ON "sort_leases"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tenants" "sort_tenants" ON "sort_tenants"."id" = "sort_leases"."tenant_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tenants"."name") ASC
+      ORDER BY MIN("sort_tenants"."name") ASC
     SQL
 
     assert_equal ['multi', 'single', 'vacant'], query.map(&:name)
@@ -57,10 +57,10 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+      LEFT OUTER JOIN "leases" "sort_leases" ON "sort_leases"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tenants" "sort_tenants" ON "sort_tenants"."id" = "sort_leases"."tenant_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("tenants"."name") DESC
+      ORDER BY MAX("sort_tenants"."name") DESC
     SQL
 
     assert_equal ['vacant', 'multi', 'single'], query.map(&:name)
@@ -71,10 +71,10 @@ class HasManyThroughSortTest < ActiveSupport::TestCase
 
     assert_equal(<<-SQL.strip.gsub(/\s+/, ' '), query.to_sql.gsub(/\s+/, ' '))
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "leases" ON "leases"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tenants" ON "tenants"."id" = "leases"."tenant_id"
+      LEFT OUTER JOIN "leases" "sort_leases" ON "sort_leases"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tenants" "sort_tenants" ON "sort_tenants"."id" = "sort_leases"."tenant_id"
       GROUP BY "properties"."id"
-      ORDER BY MAX("tenants"."name") DESC NULLS LAST
+      ORDER BY MAX("sort_tenants"."name") DESC NULLS LAST
     SQL
 
     assert_equal ['multi', 'single', 'vacant'], query.map(&:name)

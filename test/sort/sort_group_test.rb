@@ -98,10 +98,10 @@ class SortGroupTest < ActiveSupport::TestCase
     assert query.sort_group_value
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC
     SQL
     assert_equal [20, 40, 10, 30], query.map(&:views)
   end
@@ -115,8 +115,8 @@ class SortGroupTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
     SQL
     assert_equal 4, query.to_a.size
@@ -125,7 +125,7 @@ class SortGroupTest < ActiveSupport::TestCase
   test 'the sort\'s GROUP BY isn\'t added twice to a caller\'s group by the primary key' do
     [:id, 'id', 'properties.id', '"properties"."id"', pk].each do |group|
       [Property.group(group).sort(tags: :name), Property.sort(tags: :name).group(group)].each do |query|
-        assert_match(/ GROUP BY [^,]+ ORDER BY MIN\("tags"."name"\) ASC\z/, query.to_sql)
+        assert_match(/ GROUP BY [^,]+ ORDER BY MIN\("sort_tags"."name"\) ASC\z/, query.to_sql)
         assert_equal [20, 40, 10, 30], query.map(&:views)
       end
     end
@@ -136,10 +136,10 @@ class SortGroupTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties"."name" FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."name", "properties"."id"
-      ORDER BY MIN("tags"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC
     SQL
     assert_equal %w[a a b c], query.map(&:name)
   end
@@ -159,7 +159,7 @@ class SortGroupTest < ActiveSupport::TestCase
   test 'pluck and ids on a collection sort' do
     views, sqls = queries { Property.sort(tags: {name: {desc: :nulls_last}}).pluck(:views) }
     assert_equal [10, 40, 20, 30], views
-    assert_match(/GROUP BY "properties"."id" ORDER BY MAX\("tags"."name"\) DESC NULLS LAST\z/, sqls.first)
+    assert_match(/GROUP BY "properties"."id" ORDER BY MAX\("sort_tags"."name"\) DESC NULLS LAST\z/, sqls.first)
 
     assert_equal Property.sort(tags: :name).map(&:id), Property.sort(tags: :name).ids
     assert_equal [['a', 20], ['a', 40]], Property.sort(tags: :name).where(name: 'a').pluck(:name, :views)
@@ -171,10 +171,10 @@ class SortGroupTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC
     SQL
     assert_equal [20, 40, 10], query.map(&:views)
     assert_equal 3, query.count
@@ -204,7 +204,7 @@ class SortGroupTest < ActiveSupport::TestCase
   test 'update_all and delete_all on a page of a collection sort' do
     Property.transaction do
       _, sqls = queries { assert_equal 2, Property.sort(tags: :name).limit(2).update_all(views: 0) }
-      assert_match(/GROUP BY "properties"."id" ORDER BY MIN\("tags"."name"\) ASC LIMIT/, sqls.first)
+      assert_match(/GROUP BY "properties"."id" ORDER BY MIN\("sort_tags"."name"\) ASC LIMIT/, sqls.first)
       assert_equal [0, 0, 10, 30], Property.order(:views).pluck(:views)
 
       assert_equal 2, Property.sort(tags: {name: {desc: :nulls_last}}).limit(2).delete_all
@@ -262,16 +262,19 @@ class SortGroupTest < ActiveSupport::TestCase
     assert_equal [['a', 2], ['b', 1]], counts.to_a
   end
 
-  # The sort's joins are dropped for a grouped calculation, so a condition
-  # on a table only the sort joined can't be kept; it raises rather than
-  # return a result grouped or counted differently.
+  # The sort's joins are private to the sort (aliased sort_<table>), so a
+  # condition on the sorted association's table raises, for a grouped
+  # calculation as for loading the records. With the caller's own join of
+  # the association, it's Rails' grouped calculation on that join.
   test 'a grouped calculation with a condition on the sort\'s join raises' do
-    assert_raises(ActiveRecord::StatementInvalid) do
-      Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).count
-    end
-    assert_raises(ActiveRecord::StatementInvalid) do
-      Property.sort(tags: :name).where("tags.name = 'Zoo'").group(:name).sum(:views)
-    end
+    assert_undefined_table { Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).count }
+    assert_undefined_table { Property.sort(tags: :name).where.not(tags: {id: nil}).to_a }
+    assert_undefined_table { Property.sort(tags: :name).where("tags.name = 'Zoo'").group(:name).sum(:views) }
+
+    assert_equal Property.left_joins(:tags).where.not(tags: {id: nil}).group(:name).count,
+      Property.left_joins(:tags).sort(tags: :name).where.not(tags: {id: nil}).group(:name).count
+    assert_equal Property.left_joins(:tags).where("tags.name = 'Zoo'").group(:name).sum(:views),
+      Property.left_joins(:tags).sort(tags: :name).where("tags.name = 'Zoo'").group(:name).sum(:views)
   end
 
   test 'a calculation grouped by the caller on a singular sort is unchanged' do

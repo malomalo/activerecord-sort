@@ -59,9 +59,9 @@ class SortJoinTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       GROUP BY "properties"."id"
-      ORDER BY MIN("addresses"."name") ASC
+      ORDER BY MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal [], query.joins_values
@@ -87,10 +87,10 @@ class SortJoinTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       WHERE "addresses"."name" IN (5, 9)
       GROUP BY "properties"."id"
-      ORDER BY MIN("addresses_properties"."name") ASC
+      ORDER BY MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
@@ -104,10 +104,10 @@ class SortJoinTest < ActiveSupport::TestCase
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
       LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "addresses" "addresses_properties" ON "addresses_properties"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       WHERE "addresses"."name" IN (5, 9)
       GROUP BY "properties"."id"
-      ORDER BY MIN("addresses_properties"."name") ASC
+      ORDER BY MIN("sort_addresses"."name") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
@@ -121,11 +121,11 @@ class SortJoinTest < ActiveSupport::TestCase
       SELECT "properties".* FROM "properties"
       INNER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
       INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      LEFT OUTER JOIN "properties_tags" "sortjointest_properties_tags_properties_join" ON "sortjointest_properties_tags_properties_join"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" "tags_properties" ON "tags_properties"."id" = "sortjointest_properties_tags_properties_join"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
       WHERE "tags"."name" IN ('Mall', 'Zoo')
       GROUP BY "properties"."id"
-      ORDER BY MIN("tags_properties"."name") ASC
+      ORDER BY MIN("sort_tags"."name") ASC
     SQL
 
     assert_equal ['a', 'b'], query.map(&:name)
@@ -146,10 +146,10 @@ class SortJoinTest < ActiveSupport::TestCase
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "addresses" "sort_addresses" ON "sort_addresses"."property_id" = "properties"."id"
       WHERE "properties"."name" IN ('a', 'b')
       GROUP BY "properties"."id"
-      ORDER BY MAX("addresses"."name") DESC
+      ORDER BY MAX("sort_addresses"."name") DESC
     SQL
 
     assert_equal [], query.left_outer_joins_values
