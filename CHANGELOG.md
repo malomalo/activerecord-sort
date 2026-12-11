@@ -30,7 +30,14 @@
   still ranks each by all of its associated rows. An unqualified column only
   the sort's table has (`where('tag_id IS NOT NULL')`) isn't caught by the
   alias: loading resolves it against the sort's join, while `count` raises.
-  Qualify it with a table you join.
+  Qualify it with a table you join. An `includes` whose table you reference
+  (`includes(:addresses).references(:addresses)`, or
+  `includes(:addresses).where(addresses: ...)`) alongside a sort by the same
+  association used to be preloaded, the sort's join standing in for the
+  reference; it's now eager loaded, which a collection sort's `GROUP BY`
+  rejects as it does `eager_load`. The sort itself no longer adds its
+  association's table to `references_values`, so a plain `includes` is
+  still preloaded.
 - A calculation the caller groups (`group(...)` with
   `count`, `count(:column)`, `sum`, `average`, `minimum` or `maximum`, and
   their `async_` forms) on a relation sorted by a collection is now computed
@@ -71,8 +78,8 @@
   `Account.sort(tags: :name).count` is `SELECT COUNT(*) FROM accounts`
   instead of `SELECT COUNT(*) FROM accounts WHERE accounts.id IN (SELECT
   accounts.id ... LEFT OUTER JOIN tags ... GROUP BY accounts.id ORDER BY
-  MIN(tags.name) ASC)` (100k accounts, 500k `accounts_tags` rows: 234.088 ms
-  before, 3.628 ms after, median `EXPLAIN ANALYZE` execution time).
+  MIN(tags.name) ASC)` (100k accounts, 500k `accounts_tags` rows: 375.394 ms
+  before, 5.716 ms after, median `EXPLAIN ANALYZE` execution time).
   The results are the same:
   - The sorted relation loads each record once, so with a join of the
     caller's (`joins`, `left_outer_joins`, an eager load, or a `from`) it

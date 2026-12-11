@@ -167,7 +167,7 @@ module ActiveRecord
     # attributes (a selected join column would overwrite a same-named
     # attribute on the base table).
     def sort_for_relation(relation, options)
-      resource = self
+      orders = []
       relation = reflect_on_association(relation)
       options = [options] if !options.is_a?(Array)
       singular = sort_join_singular?(relation)
@@ -224,14 +224,19 @@ module ActiveRecord
             raise InvalidSort.new("Unknown ordering #{direction}")
           end
 
-          resource = resource.order(order)
+          orders << order
         end
       end
 
+      # The orders go straight into order_values: order would also add the
+      # association's table to references_values, and as the sort's join is
+      # aliased (see JoinAliases#build_joins), Rails would take the table
+      # for one that isn't joined and eager load an includes.
+      resource = spawn
+      resource.order_values |= orders
       # The sort's own LEFT OUTER JOIN, and for a collection the GROUP BY
       # the primary key that collapses the joined, fanned-out rows to one
       # per record, both added when the query is built.
-      resource = resource.spawn
       resource.sort_joins_values |= [relation.name]
       resource.sort_group_value = true unless singular
       resource

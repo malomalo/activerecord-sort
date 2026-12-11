@@ -166,6 +166,20 @@ class SingularSortTest < ActiveSupport::TestCase
     assert_equal ['three', 'one', 'two'], query.map(&:name)
   end
 
+  # The sort doesn't add its association's table to references_values,
+  # which the aliased sort join wouldn't satisfy: an includes is still
+  # preloaded, not turned into an eager load (which can't be grouped).
+  test '::sort(:belongs_to_relationship => :column).includes(...) preloads' do
+    [Property.sort(landlord: :name), Property.sort(landlord: {name: :desc}).sort(addresses: :name)].each do |sorted|
+      query = sorted.includes(:addresses)
+
+      assert_equal [], query.references_values
+      assert_not query.eager_loading?
+      assert_equal sorted.map(&:name), query.map(&:name)
+      assert_equal [['a', 'c'], ['b'], []], query.sort_by(&:name).values_at(0, 2, 1).map { |p| p.addresses.map(&:name).sort }
+    end
+  end
+
   # The aggregate is added when the query is built, so a singular sort's
   # order values are the same whether or not the query ends up grouped.
   test '::sort(:belongs_to_relationship => :column) order values are unaggregated until the query is built' do
