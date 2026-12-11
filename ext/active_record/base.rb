@@ -67,11 +67,26 @@ module ActiveRecord
     #   Property.order(:name).resort(:id)
     #   # => "...ORDER BY properties.id ASC"
     #
+    # It clears out any earlier sort completely: the order, the sort's own
+    # joins, and the GROUP BY a collection sort added, so
+    # Property.sort(tags: :name).resort(:name) neither joins tags nor
+    # groups. The caller's own joins and group are kept.
+    #
     # With no ordering, or a blank one, its order is removed, as
     # +reorder(nil)+ does. A +default_order+ (Rails 8.2+) still applies when
     # the relation has no other order, as it does after +reorder(nil)+.
     def resort(*ordering)
-      resource = reorder(nil)
+      resource = reorder(nil).except(:sort_joins, :sort_group)
+
+      if sort_group_value
+        group = resource.group_values.dup
+        index = group.index(model.arel_table[model.primary_key])
+        if index
+          group.delete_at(index)
+          resource.group_values = group
+        end
+      end
+
       ordering.empty? ? resource : resource.sort(*ordering)
     end
 
@@ -124,6 +139,39 @@ module ActiveRecord
     def sort_joins_values=(value)
       assert_modifiable!
       @values[:sort_joins] = value
+    end
+
+    # Whether the primary key in group_values was added by a collection
+    # sort (see #sort_for_relation) rather than by the caller, so #resort
+    # removes only the sort's. The GROUP BY itself stays in group_values,
+    # where Rails' calculations and this gem's checks look for it.
+    def sort_group_value
+      @values.fetch(:sort_group, false)
+    end
+
+    def sort_group_value=(value)
+      assert_modifiable!
+      @values[:sort_group] = value
+    end
+
+    # A caller's group by the primary key after a collection sort added it
+    # (sort(tags: :name).group(arel_table[:id]), or one merged in) is
+    # folded into the sort's on Rails 8.1+, where group! unions. That one
+    # GROUP BY is then the caller's too, so #resort keeps it. Rails < 8.1
+    # appends a second copy instead, and #resort removes only the sort's.
+    def group!(*args) # :nodoc:
+      super
+      if sort_group_value
+        primary_key = model.arel_table[model.primary_key]
+        @values.delete(:sort_group) if args.include?(primary_key) && group_values.count(primary_key) == 1
+      end
+      self
+    end
+
+    # regroup replaces the sort's GROUP BY along with any other.
+    def regroup!(*args) # :nodoc:
+      @values.delete(:sort_group)
+      super
     end
 
     def sort_for_column(column, options)
@@ -218,8 +266,12 @@ module ActiveRecord
       # count override's group_values check below.
       # TODO: once Rails <= 8.0 is no longer supported, group! unions on
       # its own — drop the include? guard and just group(primary_key).
+      # Marked as the sort's, so #resort can tell it from a caller's.
       primary_key = model.arel_table[model.primary_key]
-      resource = resource.group(primary_key) unless resource.group_values.include?(primary_key)
+      unless resource.group_values.include?(primary_key)
+        resource = resource.group(primary_key)
+        resource.sort_group_value = true
+      end
       resource
     end
 
@@ -461,7 +513,7 @@ module ActiveRecord
         :where, :from, :joins, :left_outer_joins, :includes, :eager_load,
         :preload, :references, :with, :with_recursive, :limit, :offset,
         :select, :distinct, :order, :reordering, :reverse_order, :group,
-        :sort_joins, :extending, :unscope, :readonly, :strict_loading,
+        :sort_joins, :sort_group, :extending, :unscope, :readonly, :strict_loading,
         :create_with, :skip_query_cache, :annotate, :optimizer_hints
       ].freeze
 
@@ -570,10 +622,16 @@ module ActiveRecord
       # relation on another model can't be grouped by, so a sort merged in
       # from one raises InvalidSort when the query is built.
       def merge
+        # The merged-in sort's GROUP BY is still the sort's, unless the
+        # relation was already grouped by the primary key by the caller.
+        sort_group = other.sort_group_value && other.model == relation.model &&
+          (relation.sort_group_value ||
+            !relation.group_values.include?(relation.model.arel_table[relation.model.primary_key]))
         super
         if other.model == relation.model && !other.sort_joins_values.empty?
           relation.sort_joins_values |= other.sort_joins_values
         end
+        relation.sort_group_value = true if sort_group
         relation
       end
     end

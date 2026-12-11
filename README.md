@@ -198,6 +198,15 @@ property.addresses.resort(:id)   # has_many :addresses, -> { order(:name) }
 Property.order(:name).resort(nil) # => relation, with no ORDER BY
 ```
 
+`#resort` clears out an earlier sort completely: its joins and the `GROUP BY`
+a collection sort adds go with its order. The relation's own joins and group
+stay:
+
+```ruby
+Property.sort(tags: :name).resort(:name).to_sql
+# => "SELECT properties.* FROM properties ORDER BY properties.name ASC"
+```
+
 With no ordering, `#resort` removes the order the way `reorder(nil)` does, so a
 `default_order` (Rails 8.2+), which applies when a relation has no other order,
 still applies:

@@ -94,6 +94,18 @@
 
 ### Fixed
 
+- `#resort` clears out any earlier sort completely, not only its order:
+  the sort's own joins and the `GROUP BY` a collection sort added are
+  removed too, then the new sort, if any, is applied.
+  `Property.sort(tags: :name).resort(:name)` was
+  `SELECT properties.* FROM properties LEFT OUTER JOIN properties_tags ...
+  LEFT OUTER JOIN tags ... GROUP BY properties.id ORDER BY properties.name ASC`,
+  and is now `SELECT properties.* FROM properties ORDER BY properties.name ASC`;
+  calculations on it are Rails' own on the unsorted relation again. The
+  caller's own `joins`, `left_outer_joins` and `group` stay, including a
+  `group(:id)` or a group by the primary key attribute. A collection sort
+  now records the `GROUP BY` it adds (`sort_group_value`), so it can be
+  told apart from the caller's.
 - A relation sort now works on a `DISTINCT` relation. It groups by the
   primary key and orders by an aggregate, which PostgreSQL rejects under
   `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),
