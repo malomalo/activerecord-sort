@@ -12,8 +12,8 @@
   `Account.sort(tags: :name).count` is `SELECT COUNT(*) FROM accounts`
   instead of `SELECT COUNT(*) FROM accounts WHERE accounts.id IN (SELECT
   accounts.id ... LEFT OUTER JOIN tags ... GROUP BY accounts.id ORDER BY
-  MIN(tags.name) ASC)` (100k accounts, 500k `accounts_tags` rows: 369.135 ms
-  before, 5.707 ms after, median `EXPLAIN ANALYZE` execution time).
+  MIN(tags.name) ASC)` (100k accounts, 500k `accounts_tags` rows: 234.088 ms
+  before, 3.628 ms after, median `EXPLAIN ANALYZE` execution time).
   The results are the same:
   - The sorted relation loads each record once, so with a join of the
     caller's (`joins`, `left_outer_joins`, an eager load, or a `from`) it
@@ -23,9 +23,12 @@
   - A page (`limit`, `offset`) is counted over the window without the
     order, of distinct records when there's a join of the caller's:
     `SELECT COUNT(*) FROM (SELECT 1 FROM accounts LIMIT 25 OFFSET 50)`.
-  - A condition that refers to a table only the sort joins
-    (`where.not(tags: {id: nil})`, or a SQL string mentioning `tags` or
-    one of its columns) keeps the sort's joins, still without the
+  - The sort's joins are dropped only when every condition is on a column
+    of the model's own table (`where(name: ...)`, `where.not(...)`, or a
+    semi-join `where(id: subquery)`) and every join of the caller's is an
+    association. Anything else (a condition on another table, such as
+    `where.not(tags: {id: nil})`, a SQL string condition, an `or`, a SQL
+    string or Arel join) keeps the sort's joins, still without the
     `GROUP BY` and `ORDER BY`, and counts `DISTINCT` primary keys.
   - A relation with a `having`, a `lock`, a `distinct_on`, or the caller's
     own `group` is counted as before. So are `count(:column)`, `sum`,

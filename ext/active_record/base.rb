@@ -502,83 +502,41 @@ module ActiveRecord
       #
       # The primary keys are counted DISTINCT when anything else could
       # repeat a record's row: a join of the caller's (joins,
-      # left_outer_joins, an eager load) or a FROM. If the relation's
-      # conditions or joins refer to a table only the sort joins
-      # (where.not(tags: {id: nil})), the sort's joins are kept, and the
-      # primary keys counted DISTINCT.
+      # left_outer_joins, an eager load) or a FROM.
+      #
+      # The sort's joins are only dropped when nothing else could refer to
+      # them (see #count_needs_sort_joins?). Otherwise they're kept, without
+      # the GROUP BY and ORDER BY, and the primary keys counted DISTINCT.
       def count_without_sort
-        unsorted = except(*COUNT_WITHOUT_SORT_SKIPS, :sort_joins)
-        joined = except(*COUNT_WITHOUT_SORT_SKIPS)
+        relation = except(*COUNT_WITHOUT_SORT_SKIPS)
 
-        relation = if sort_join_referenced?(unsorted, joined)
-          joined.distinct
-        elsif joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
-            eager_load_values.any? || !from_clause.empty?
-          unsorted.distinct
+        if count_needs_sort_joins?
+          relation = relation.distinct
         else
-          unsorted
+          relation = relation.except(:sort_joins)
+          if joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
+              eager_load_values.any? || !from_clause.empty?
+            relation = relation.distinct
+          end
         end
 
         relation.async! if @async
         relation.calculate(:count, relation.distinct_value ? model.primary_key : :all)
       end
 
-      # Whether +unsorted+'s query (the relation without the sort's joins)
-      # refers to a table that only the sort's joins (in +joined+'s query)
-      # add. Arel attributes are matched by their table; SQL strings by
-      # any mention of the table or, unqualified, of one of its columns,
-      # which errs towards keeping the joins. A subquery's own tables
-      # shadow the sort's.
-      def sort_join_referenced?(unsorted, joined)
-        unsorted_arel = unsorted.arel
-        sort_joins = joined.arel.join_sources.drop(unsorted_arel.join_sources.size)
-
-        tables = sort_joins.each_with_object({}) do |join, result|
-          table = join.left
-          real_name = table.is_a?(Arel::Nodes::TableAlias) ? table.relation.name : table.name
-          columns = model.with_connection { |c| c.schema_cache.columns_hash(real_name).keys }
-          result[sort_table_name(table)] = columns
-        end
-
-        sort_tables_referenced?(unsorted_arel.ast, tables)
-      end
-
-      def sort_table_name(table)
-        case table
-        when Arel::Nodes::TableAlias then table.name.to_s
-        when Arel::Table then (table.table_alias || table.name).to_s
-        end
-      end
-
-      def sort_tables_referenced?(node, tables)
-        return false if tables.empty?
-
-        case node
-        when Arel::Attributes::Attribute
-          tables.key?(sort_table_name(node.relation))
-        when Arel::Table, Arel::Nodes::TableAlias
-          false
-        when Arel::Nodes::SelectCore
-          # A table the subquery itself selects from or joins shadows the
-          # sort's table of the same name.
-          sources = [node.source.left, *node.source.right.map { |join| join.left if join.is_a?(Arel::Nodes::Join) }]
-          shadowed = sources.filter_map { |source| sort_table_name(source) if source.is_a?(Arel::Table) || source.is_a?(Arel::Nodes::TableAlias) }
-          inner = tables.except(*shadowed)
-          node.instance_variables.any? { |name| sort_tables_referenced?(node.instance_variable_get(name), inner) }
-        when String
-          tables.any? do |name, columns|
-            node.match?(/(?<![\w$])#{Regexp.escape(name)}(?![\w$])/i) ||
-              columns.any? { |column| node.match?(/(?<![\w$."])"?#{Regexp.escape(column)}"?(?![\w$])/i) }
+      # Whether a count without the sort keeps the sort's joins: unless
+      # every condition is plainly on the model's own table (a column of it
+      # on the left, as in where(name: ...) or a semi-join
+      # where(id: subquery)), and every join of the caller's is an
+      # association, a condition or join might refer to a table only the
+      # sort joins (where.not(tags: {id: nil}), where('tags.name = ...')).
+      def count_needs_sort_joins?
+        (joins_values + left_outer_joins_values).any? { |join| !join.is_a?(Symbol) && !join.is_a?(Hash) } ||
+          where_clause.send(:predicates).any? do |predicate|
+            predicate = predicate.expr while predicate.is_a?(Arel::Nodes::Not) || predicate.is_a?(Arel::Nodes::Grouping)
+            !(predicate.respond_to?(:left) && predicate.left.is_a?(Arel::Attributes::Attribute) &&
+              predicate.left.relation == model.arel_table)
           end
-        when Array
-          node.any? { |child| sort_tables_referenced?(child, tables) }
-        when Hash
-          node.any? { |key, value| sort_tables_referenced?(key, tables) || sort_tables_referenced?(value, tables) }
-        when Arel::Nodes::Node, Arel::SelectManager
-          node.instance_variables.any? { |name| sort_tables_referenced?(node.instance_variable_get(name), tables) }
-        else
-          false
-        end
       end
 
       # Whether a calculation goes through the override above rather than

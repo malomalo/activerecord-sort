@@ -132,8 +132,19 @@ Property.joins(:addresses).sort(tags: :name).count
 # => "   INNER JOIN addresses ON addresses.property_id = properties.id"
 ```
 
-A condition on a table only the sort joins (`where.not(tags: {id: nil})`)
-keeps the sort's joins in the count.
+The sort's joins are dropped only when every condition is on a column of the
+model's own table (`where(name: ...)`, or `where(id: subquery)`) and every
+join of yours is an association. Otherwise (`where.not(tags: {id: nil})`, a
+SQL string condition or join, an `or`) the count keeps the sort's joins and
+counts distinct records:
+
+```ruby
+Property.sort(tags: :name).where.not(tags: {id: nil}).count
+# => "SELECT COUNT(DISTINCT properties.id) FROM properties
+# => "   LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
+# => "   LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
+# => "   WHERE tags.id IS NOT NULL"
+```
 
 A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your
 own multiplies: `Property.joins(:addresses).sort(landlord: :name)` returns a

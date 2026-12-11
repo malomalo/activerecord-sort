@@ -49,6 +49,7 @@ class CountSortTest < ActiveSupport::TestCase
   end
 
   class Landlord < ActiveRecord::Base
+    has_many :properties
   end
 
   class Tag < ActiveRecord::Base
@@ -178,7 +179,18 @@ class CountSortTest < ActiveSupport::TestCase
     SQL
   end
 
-  # The subquery's own addresses table isn't the sort's join.
+  # Conditions on the model's own columns don't need the sort's joins.
+  test '::sort(...).where(own column).count drops the sort join' do
+    assert_count 1, Property.sort(tags: :name).where(name: 'multi'), <<-SQL
+      SELECT COUNT(*) FROM "properties" WHERE "properties"."name" = $1
+    SQL
+    assert_count 3, Property.sort(tags: :name).where.not(name: 'multi'), <<-SQL
+      SELECT COUNT(*) FROM "properties" WHERE "properties"."name" != $1
+    SQL
+  end
+
+  # A semi-join on the primary key is a condition on the model's own
+  # table; the subquery's own addresses table isn't the sort's join.
   test '::sort(...).where(id: subquery).count keeps the semi-join' do
     assert_count 2, Property.sort(addresses: :name).where(id: Address.where(name: ['a', 'c']).select(:property_id)), <<-SQL
       SELECT COUNT(*) FROM "properties"
@@ -186,18 +198,71 @@ class CountSortTest < ActiveSupport::TestCase
     SQL
   end
 
-  # Rails binds a subquery into a SQL string as SQL, so it's checked as a
-  # string: one that mentions the sort's table keeps the sort's join (and
-  # still counts each record once), even if it's the subquery's own.
-  test '::sort(...).where(sql, subquery).count keeps the sort join only if the SQL may refer to it' do
-    assert_count 2, Property.sort(addresses: :name).where('properties.id IN (:ids)', ids: Lease.select(:property_id)), <<-SQL
+  # As activerecord-filter writes a filter on a collection:
+  # pk IN (SELECT pk ... JOIN the collection).
+  test '::sort(...).where(pk IN (subquery)).count drops the sort join' do
+    subquery = Property.unscoped.select(Property.arel_table[:id]).joins(:tags).where(tags: {name: 'Apex'})
+
+    assert_count 2, Property.sort(tags: :name).where(Property.arel_table[:id].in(subquery.arel)), <<-SQL
       SELECT COUNT(*) FROM "properties"
+      WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+      INNER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+      INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      WHERE "tags"."name" = $1)
+    SQL
+  end
+
+  # A SQL string could refer to anything, so it keeps the sort's joins
+  # (and still counts each record once), even if it doesn't need them.
+  test '::sort(...).where(sql).count keeps the sort join' do
+    assert_count 2, Property.sort(addresses: :name).where('properties.id IN (:ids)', ids: Lease.select(:property_id)), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
       WHERE (properties.id IN (SELECT "leases"."property_id" FROM "leases"))
     SQL
     assert_count 2, Property.sort(addresses: :name).where('properties.id IN (?)', Address.where(name: ['a', 'c']).select(:property_id)), <<-SQL
       SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
       LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
       WHERE (properties.id IN (SELECT "addresses"."property_id" FROM "addresses" WHERE "addresses"."name" IN ('a', 'c')))
+    SQL
+    assert_count 2, Property.sort(addresses: :name).where('views > 15 AND views < 35'), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      WHERE (views > 15 AND views < 35)
+    SQL
+  end
+
+  # An or isn't checked side by side, so it keeps the sort's joins, even
+  # with both sides on the model's own table.
+  test '::sort(...).where(...).or(...).count keeps the sort join' do
+    assert_count 2, Property.sort(tags: :name).where(name: 'multi').or(Property.where(name: 'fourth')), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      WHERE ("properties"."name" = $1 OR "properties"."name" = $2)
+    SQL
+    assert_count 3, Property.sort(tags: :name).where(name: 'untagged').or(Property.where(tags: {name: 'Apex'})), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      WHERE ("properties"."name" = $1 OR "tags"."name" = $2)
+    SQL
+  end
+
+  # A SQL string join could refer to the sort's tables, so it keeps them.
+  test '::joins(sql).sort(...).count keeps the sort join' do
+    assert_count 3, Property.joins('INNER JOIN addresses a ON a.property_id = properties.id').sort(tags: :name), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      INNER JOIN addresses a ON a.property_id = properties.id
+      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+    SQL
+    assert_count 2, Property.joins('INNER JOIN properties_tags pt ON pt.property_id = properties.id').where('pt.tag_id = tags.id').where(tags: {name: 'Apex'}).sort(tags: :name), <<-SQL
+      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
+      INNER JOIN properties_tags pt ON pt.property_id = properties.id
+      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      WHERE (pt.tag_id = tags.id) AND "tags"."name" = $1
     SQL
   end
 
@@ -214,10 +279,6 @@ class CountSortTest < ActiveSupport::TestCase
     assert_count 3, Property.joins(:addresses).sort(addresses: :name), <<-SQL
       SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
       INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
-    SQL
-    assert_count 3, Property.joins('INNER JOIN addresses a ON a.property_id = properties.id').sort(tags: :name), <<-SQL
-      SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
-      INNER JOIN addresses a ON a.property_id = properties.id
     SQL
   end
 
@@ -279,8 +340,9 @@ class CountSortTest < ActiveSupport::TestCase
     assert_count 0, Property.joins(:addresses).sort(tags: :name).limit(2).offset(4), sql
   end
 
-  # A condition on a table only the sort joins keeps the sort's joins, and
-  # counts each record once, without the GROUP BY and ORDER BY.
+  # A condition on another table (here one only the sort joins) keeps the
+  # sort's joins, and counts each record once, without the GROUP BY and
+  # ORDER BY.
   test '::sort(...).where(...on the sorted association...).count keeps the sort join' do
     joins = <<-SQL
       SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
@@ -305,13 +367,15 @@ class CountSortTest < ActiveSupport::TestCase
     SQL
   end
 
-  # The caller's join of the sorted association isn't the sort's, so the
-  # sort's (aliased) join is still dropped.
-  test '::joins(:collection).where(...).sort(:collection => :column).count drops the aliased sort join' do
+  # A condition on the caller's join of the sorted association is on
+  # another table, so the sort's (aliased) join is kept too.
+  test '::joins(:collection).where(...).sort(:collection => :column).count keeps the aliased sort join' do
     assert_count 2, Property.joins(:tags).where(tags: {name: 'Apex'}).sort(tags: :name), <<-SQL
       SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
       INNER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
       INNER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+      LEFT OUTER JOIN "properties_tags" "countsorttest_properties_tags_properties_join" ON "countsorttest_properties_tags_properties_join"."property_id" = "properties"."id"
+      LEFT OUTER JOIN "tags" "tags_properties" ON "tags_properties"."id" = "countsorttest_properties_tags_properties_join"."tag_id"
       WHERE "tags"."name" = $1
     SQL
   end
@@ -325,11 +389,17 @@ class CountSortTest < ActiveSupport::TestCase
     SQL
   end
 
-  test 'association.sort(...).count counts without the sort' do
+  # A habtm association's condition is on its join table, so the sort's
+  # joins are kept. A has_many's is on the model's own table.
+  test 'association.sort(...).count counts without the order' do
     assert_count 2, Tag.find_by!(name: 'Apex').properties.sort(addresses: :name), <<-SQL
       SELECT COUNT(DISTINCT "properties"."id") FROM "properties"
       INNER JOIN "properties_tags" ON "properties"."id" = "properties_tags"."property_id"
+      LEFT OUTER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
       WHERE "properties_tags"."tag_id" = $1
+    SQL
+    assert_count 2, Landlord.find_by!(name: 'Alice').properties.sort(tags: :name), <<-SQL
+      SELECT COUNT(*) FROM "properties" WHERE "properties"."landlord_id" = $1
     SQL
   end
 
