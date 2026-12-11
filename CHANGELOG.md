@@ -4,6 +4,36 @@
 
 ### Changed
 
+- **Behaviour change:** a calculation the caller groups (`group(...)` with
+  `count`, `count(:column)`, `sum`, `average`, `minimum` or `maximum`, and
+  their `async_` forms) on a relation sorted by a collection is now computed
+  without the sort, as Rails computes it on the relation without the sort.
+  It used to be grouped by the sort's primary key as well as the caller's
+  columns, per joined row: `Property.sort(tags: :name).group(:name).count`
+  was `SELECT COUNT(*) AS count_all, properties.id AS properties_id,
+  properties.name AS properties_name FROM properties LEFT OUTER JOIN
+  properties_tags ... LEFT OUTER JOIN tags ... GROUP BY properties.id,
+  properties.name ORDER BY MIN(tags.name) ASC`, keyed by `[id, name]` and
+  counting each record once per tag, and is now `SELECT COUNT(*) AS
+  count_all, properties.name AS properties_name FROM properties GROUP BY
+  properties.name`, keyed by `name`, the same as
+  `Property.group(:name).count`. The caller's joins, conditions, `having`,
+  `order` and `limit` are kept. A condition on a table only the sort joins
+  (`where.not(tags: {id: nil})`, `where("tags.name = ...")`), or a caller's
+  order the caller's group doesn't cover (`reorder(:id)` with
+  `group(:name)`), now raises, as it does on the relation without the sort.
+  A caller's group by the primary key counts as the caller's group too:
+  `Property.group(:id).sort(tags: :name).count` is now
+  `Property.group(:id).count`, a Hash, not the record count.
+- A collection sort's `GROUP BY` the primary key is no longer added to
+  `group_values`. Like the sort's joins, it's recorded apart
+  (`sort_group_value`) and added when the query is built, after the
+  caller's own group and not again if the caller already groups by the
+  primary key: `Property.sort(tags: :name).group(:name)` is
+  `... GROUP BY properties.name, properties.id` (was
+  `GROUP BY properties.id, properties.name`), and
+  `Property.group(:id).sort(tags: :name)` is `... GROUP BY properties.id`
+  (was `GROUP BY properties.id, properties.id`).
 - `count`, `count(:all)` and `async_count` on a relation sorted by a
   collection (a `has_many`, `has_and_belongs_to_many`, `has_many :through`
   or `has_one`) no longer go through the sort. The order doesn't change
@@ -30,8 +60,8 @@
     `where.not(tags: {id: nil})`, a SQL string condition, an `or`, a SQL
     string or Arel join) keeps the sort's joins, still without the
     `GROUP BY` and `ORDER BY`, and counts `DISTINCT` primary keys.
-  - A relation with a `having`, a `lock`, a `distinct_on`, or the caller's
-    own `group` is counted as before. So are `count(:column)`, `sum`,
+  - A relation with a `having`, a `lock` or a `distinct_on` is counted as
+    before (one with the caller's own `group`: see above). So are `count(:column)`, `sum`,
     `average`, `minimum` and `maximum`, which depend on which records a
     page holds.
 - A sort by a `belongs_to` association (or a `has_one :through` a chain of
@@ -94,6 +124,16 @@
 
 ### Fixed
 
+- `#resort` clears out any earlier sort completely, not only its order:
+  the sort's own joins and the `GROUP BY` a collection sort added are
+  removed too, then the new sort, if any, is applied.
+  `Property.sort(tags: :name).resort(:name)` was
+  `SELECT properties.* FROM properties LEFT OUTER JOIN properties_tags ...
+  LEFT OUTER JOIN tags ... GROUP BY properties.id ORDER BY properties.name ASC`,
+  and is now `SELECT properties.* FROM properties ORDER BY properties.name ASC`;
+  calculations on it are Rails' own on the unsorted relation again. The
+  caller's own `joins`, `left_outer_joins` and `group` stay, including a
+  group by the primary key.
 - A relation sort now works on a `DISTINCT` relation. It groups by the
   primary key and orders by an aggregate, which PostgreSQL rejects under
   `SELECT DISTINCT` (`ORDER BY expressions must appear in select list`),

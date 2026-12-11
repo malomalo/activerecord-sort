@@ -444,20 +444,18 @@ class CountSortTest < ActiveSupport::TestCase
     SQL
   end
 
-  test '::sort(...).group(...).count is unchanged' do
+  # A count grouped by the caller is Rails' grouped count without the
+  # sort: grouped by the caller's column alone, not also by the sort's
+  # primary key per fanned-out row.
+  test '::sort(...).group(...).count counts without the sort' do
     counts, sqls = queries { Property.sort(tags: :name).group(:name).count }
 
-    # Grouped by the sort's primary key and the caller's column, per
-    # fanned-out row, as before.
-    assert_equal [['fourth', 1], ['multi', 2], ['single', 1], ['untagged', 1]],
-      counts.map { |(_id, name), count| [name, count] }.sort
+    assert_equal Property.group(:name).count, counts
+    assert_equal [['fourth', 1], ['multi', 1], ['single', 1], ['untagged', 1]], counts.sort
     assert_equal [<<-SQL.strip.gsub(/\s+/, ' ')], sqls
-      SELECT COUNT(*) AS "count_all", "properties"."id" AS "properties_id", "properties"."name" AS "properties_name"
+      SELECT COUNT(*) AS "count_all", "properties"."name" AS "properties_name"
       FROM "properties"
-      LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
-      GROUP BY "properties"."id", "properties"."name"
-      ORDER BY MIN("tags"."name") ASC
+      GROUP BY "properties"."name"
     SQL
   end
 
