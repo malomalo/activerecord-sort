@@ -4,20 +4,25 @@ require 'active_record'
 require 'active_record/relation'
 
 module ActiveRecord
+  # Raised when a sort references an unrecognized column or association,
+  # or an unknown direction. Subclasses StatementInvalid so existing
+  # `rescue ActiveRecord::StatementInvalid` handlers — the safety
+  # contract that makes it OK to pass request params straight through —
+  # keep working, while callers can rescue this narrower class to tell a
+  # bad sort parameter apart from a genuine database error.
+  class InvalidSort < ActiveRecord::StatementInvalid
+  end
+
   # Prepended onto ActiveRecord::QueryMethods (see lib/active_record/sort.rb).
   # Living in a separate module keeps these methods out of
   # QueryMethods.public_instance_methods(false) — which Rails' own
   # delegation tests assert against — while relations still respond to them.
   module Sort
+    include ActiveSupport::Deprecation::DeprecatedConstantAccessor
 
-    # Raised when a sort references an unrecognized column or association,
-    # or an unknown direction. Subclasses StatementInvalid so existing
-    # `rescue ActiveRecord::StatementInvalid` handlers — the safety
-    # contract that makes it OK to pass request params straight through —
-    # keep working, while callers can rescue this narrower class to tell a
-    # bad sort parameter apart from a genuine database error.
-    class InvalidSort < ActiveRecord::StatementInvalid
-    end
+    # Deprecated: use ActiveRecord::InvalidSort. Removed in the next major.
+    deprecate_constant :InvalidSort, 'ActiveRecord::InvalidSort',
+      deprecator: ActiveRecord.deprecator
 
     # ordering:
     # :id

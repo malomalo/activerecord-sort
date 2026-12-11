@@ -182,10 +182,10 @@ Unrecognized columns raise, so unfiltered params can't inject SQL:
 
 ```ruby
 Property.sort(:name_or_something_unexpected)
-# => raises ActiveRecord::Sort::InvalidSort
+# => raises ActiveRecord::InvalidSort
 ```
 
-`ActiveRecord::Sort::InvalidSort` subclasses `ActiveRecord::StatementInvalid`,
+`ActiveRecord::InvalidSort` subclasses `ActiveRecord::StatementInvalid`,
 so existing `rescue ActiveRecord::StatementInvalid` handlers keep catching bad
 sort parameters, while callers that want to can rescue the narrower class.
 

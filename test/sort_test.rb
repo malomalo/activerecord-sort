@@ -17,7 +17,7 @@ class SortTest < ActiveSupport::TestCase
   end
   
   test '::sort(:invalid)' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(:invalid_column)#.to_sql
     end
   end
@@ -26,12 +26,18 @@ class SortTest < ActiveSupport::TestCase
   # documented `rescue ActiveRecord::StatementInvalid` contract keep
   # catching bad sort parameters.
   test 'InvalidSort is rescuable as ActiveRecord::StatementInvalid' do
-    assert ActiveRecord::Sort::InvalidSort < ActiveRecord::StatementInvalid
+    assert ActiveRecord::InvalidSort < ActiveRecord::StatementInvalid
 
     error = assert_raises(ActiveRecord::StatementInvalid) do
       Property.sort(:invalid_column)
     end
-    assert_kind_of ActiveRecord::Sort::InvalidSort, error
+    assert_kind_of ActiveRecord::InvalidSort, error
+  end
+
+  test 'ActiveRecord::Sort::InvalidSort is a deprecated name for InvalidSort' do
+    assert_deprecated(/InvalidSort is deprecated/, ActiveRecord.deprecator) do
+      assert_same ActiveRecord::InvalidSort, ActiveRecord::Sort::InvalidSort
+    end
   end
 
   test '::sort(:random)' do
@@ -39,7 +45,7 @@ class SortTest < ActiveSupport::TestCase
   end
 
   test '::sort(:id => :invalid)' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(:id => :invalid)
     end
   end
@@ -48,7 +54,7 @@ class SortTest < ActiveSupport::TestCase
   # drop silently — the caller would otherwise get plausible-looking results
   # in the wrong null order.
   test '::sort(:id => {:asc => :nulls_invalid})' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(:id => {:asc => :nulls_invalid})
     end
   end
@@ -74,13 +80,13 @@ class SortTest < ActiveSupport::TestCase
   end
 
   test '::sort(:column => {non_string_direction => :asc})' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(:name => {123 => :asc})
     end
   end
 
   test '::sort(:name => {nil => :asc})' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(:name => {nil => :asc})
     end
   end
@@ -97,19 +103,19 @@ class SortTest < ActiveSupport::TestCase
   end
 
   test '::sort(nil => :asc)' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(nil => :asc)
     end
   end
 
   test '::sort(123 => :asc)' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort(123 => :asc)
     end
   end
 
   test '::sort({:a => 1} => :asc)' do
-    assert_raises(ActiveRecord::Sort::InvalidSort) do
+    assert_raises(ActiveRecord::InvalidSort) do
       Property.sort({:a => 1} => :asc)
     end
   end
