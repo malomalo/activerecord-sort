@@ -110,14 +110,11 @@ class SortGroupTest < ActiveSupport::TestCase
     assert_not Property.sort(landlord: :name).sort_group_value
   end
 
-  test 'the sort\'s GROUP BY stays without the order, as its joins do' do
+  test 'reorder clears the sort\'s joins and GROUP BY with its order' do
     query = Property.sort(tags: :name).reorder(nil)
 
     assert_sql(<<-SQL, query)
       SELECT "properties".* FROM "properties"
-      LEFT OUTER JOIN "properties_tags" "sort_properties_tags" ON "sort_properties_tags"."property_id" = "properties"."id"
-      LEFT OUTER JOIN "tags" "sort_tags" ON "sort_tags"."id" = "sort_properties_tags"."tag_id"
-      GROUP BY "properties"."id"
     SQL
     assert_equal 4, query.to_a.size
   end

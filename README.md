@@ -245,6 +245,18 @@ Property.sort(tags: :name).resort(:name).to_sql
 # => "SELECT properties.* FROM properties ORDER BY properties.name ASC"
 ```
 
+`reorder` and `unscope(:order)` do the same, as does merging in a relation that
+reorders or unscopes its order. A sort's joins and `GROUP BY` exist only for
+its order, so they go when the order is replaced or removed:
+
+```ruby
+Property.sort(tags: :name).reorder(:name).to_sql
+# => "SELECT properties.* FROM properties ORDER BY properties.name ASC"
+
+Property.sort(tags: :name).unscope(:order).to_sql
+# => "SELECT properties.* FROM properties"
+```
+
 With no ordering, `#resort` removes the order the way `reorder(nil)` does, so a
 `default_order` (Rails 8.2+), which applies when a relation has no other order,
 still applies:

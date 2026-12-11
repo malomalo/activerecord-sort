@@ -77,8 +77,23 @@ module ActiveRecord
     # +reorder(nil)+ does. A +default_order+ (Rails 8.2+) still applies when
     # the relation has no other order, as it does after +reorder(nil)+.
     def resort(*ordering)
-      resource = reorder(nil).except(:sort_joins, :sort_group)
+      resource = reorder(nil)
       ordering.empty? ? resource : resource.sort(*ordering)
+    end
+
+    # +reorder+ and +unscope(:order)+ replace or remove the relation's
+    # order, so they clear the sort's joins and GROUP BY with it: a sort's
+    # joins and group exist only for its order. Merging a relation that
+    # reorders or unscopes the order does the same, since Rails' Merger
+    # calls these.
+    def reorder!(*args) # :nodoc:
+      clear_sort!
+      super
+    end
+
+    def unscope!(*args) # :nodoc:
+      clear_sort! if args.include?(:order)
+      super
     end
 
     # Normalizes per-column sort options into [direction, nulls]. A blank
@@ -145,6 +160,12 @@ module ActiveRecord
     def sort_group_value=(value)
       assert_modifiable!
       @values[:sort_group] = value
+    end
+
+    private def clear_sort!
+      assert_modifiable!
+      @values.delete(:sort_joins)
+      @values.delete(:sort_group)
     end
 
     def sort_for_column(column, options)
