@@ -45,7 +45,9 @@ module ActiveRecord
         order.each do |column_or_relation, options|
           key = column_or_relation.to_s
 
-          if key == 'random'
+          if custom = model.sorts[key]
+            resource = resource.sort_for_custom(custom, options)
+          elsif key == 'random'
             resource = resource.order(Arel::Nodes::RandomOrdering.new)
           elsif self.column_names.include?(key)
             resource = resource.sort_for_column(self.arel_table[key], options)
@@ -79,6 +81,15 @@ module ActiveRecord
     def resort(*ordering)
       resource = reorder(nil).except(:sort_joins, :sort_group)
       ordering.empty? ? resource : resource.sort(*ordering)
+    end
+
+    def sort_for_custom(custom, options)
+      resource = self
+      if custom[:joins]
+        resource = resource.joins(custom[:joins])
+      end
+      result = resource.instance_exec(options, &custom[:block])
+      result.is_a?(ActiveRecord::Relation) ? result : resource
     end
 
     # Normalizes per-column sort options into [direction, nulls]. A blank
