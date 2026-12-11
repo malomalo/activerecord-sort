@@ -262,15 +262,203 @@ class SortGroupTest < ActiveSupport::TestCase
     assert_equal [['a', 2], ['b', 1]], counts.to_a
   end
 
-  # The sort's joins are dropped for a grouped calculation, so a condition
-  # on a table only the sort joined can't be kept; it raises rather than
-  # return a result grouped or counted differently.
-  test 'a grouped calculation with a condition on the sort\'s join raises' do
-    assert_raises(ActiveRecord::StatementInvalid) do
-      Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).count
+  # The expected grouped calculation, computed in Ruby over the records
+  # the relation loads, each once.
+  def grouped_in_ruby(records, name)
+    records.group_by(&:name).transform_values do |group|
+      case name
+      when 'count', 'count(:all)' then group.size
+      when 'count(:views)' then group.count(&:views)
+      when 'count(:landlord_id)' then group.count(&:landlord_id)
+      when 'sum(:views)' then group.sum(&:views)
+      when 'average(:views)' then group.sum(&:views).to_d / group.size
+      when 'minimum(:views)' then group.map(&:views).min
+      when 'maximum(:views)' then group.map(&:views).max
+      end
     end
-    assert_raises(ActiveRecord::StatementInvalid) do
-      Property.sort(tags: :name).where("tags.name = 'Zoo'").group(:name).sum(:views)
+  end
+
+  # A condition on a table only the sort joins picks records through the
+  # sort's joins; the calculation counts each of them once, as the
+  # relation loads it.
+  test 'a grouped calculation with a condition on the sort\'s join counts each record once' do
+    [
+      Property.sort(tags: :name).where.not(tags: {id: nil}),
+      Property.sort(tags: :name).where("tags.name IN ('Zoo', 'Apex', 'Kite')"),
+      Property.sort(tags: :name).where('tag_id IS NOT NULL'),
+      Property.sort(tags: :name).where.not(tags: {id: nil}).where(views: ..30),
+      Property.sort(tags: :name).where.not(tags: {name: 'Zoo'}),
+      Property.sort(tags: :name).where(tags: {name: 'Mall'}).or(Property.sort(tags: :name).where(views: 30)),
+      Property.sort(addresses: {name: :desc}).where.not(addresses: {id: nil}),
+      Property.sort(landlord: :name).sort(tags: :name).where.not(tags: {id: nil}),
+      Property.sort(landlord: :name).sort(tags: :name).where("tags.name IN ('Zoo', 'Apex', 'Kite')"),
+      Property.sort(landlord: :name).sort(tags: :name).where('tag_id IS NOT NULL'),
+      Property.sort(addresses: :name, landlord: {name: :desc}).where.not(addresses: {id: nil}),
+      Property.sort(addresses: :name, landlord: {name: :desc}).where.not(landlords: {name: 'Alice'})
+    ].each do |query|
+      records = query.to_a
+      assert_equal records.map(&:id).uniq, records.map(&:id)
+
+      CALCULATIONS.each do |name, calculation|
+        result, sqls = queries { calculation.(query.group(:name)) }
+
+        assert_equal grouped_in_ruby(records, name), result, "#{query.to_sql} #{name}"
+        assert_equal 1, sqls.size
+        assert_match(/"properties"."id" IN \(SELECT "properties"."id" FROM "properties" LEFT OUTER JOIN /, sqls.first)
+        assert_no_match(/ORDER BY/, sqls.first)
+      end
+    end
+  end
+
+  test 'a grouped calculation with a condition on the sort\'s join' do
+    counts, sqls = queries { Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).count }
+    assert_equal({'a' => 2, 'b' => 1}, counts)
+    assert_equal [<<~SQL.squish], sqls
+      SELECT COUNT(*) AS "count_all", "properties"."name" AS "properties_name" FROM "properties"
+      WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+        LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "tags"."id" IS NOT NULL)
+      GROUP BY "properties"."name"
+    SQL
+
+    sums, sqls = queries { Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).sum(:views) }
+    assert_equal({'a' => 60, 'b' => 10}, sums)
+    assert_equal [<<~SQL.squish], sqls
+      SELECT SUM("properties"."views") AS "sum_views", "properties"."name" AS "properties_name" FROM "properties"
+      WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+        LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "tags"."id" IS NOT NULL)
+      GROUP BY "properties"."name"
+    SQL
+
+    # The other conditions stay on the outer query too.
+    sums, sqls = queries { Property.sort(tags: :name).where("tags.name = 'Zoo'").where(views: ..30).group(:landlord_id).sum(:views) }
+    assert_equal({Landlord.find_by!(name: 'Bob').id => 10}, sums)
+    assert_equal [<<~SQL.squish], sqls
+      SELECT SUM("properties"."views") AS "sum_views", "properties"."landlord_id" AS "properties_landlord_id" FROM "properties"
+      WHERE "properties"."views" <= $1 AND "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+        LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE (tags.name = 'Zoo') AND "properties"."views" <= $2)
+      GROUP BY "properties"."landlord_id"
+    SQL
+  end
+
+  # A join of the caller's gives its rows as it does without the sort:
+  # a condition on the caller's join filters them in the outer query, and
+  # the sort's joins only pick the records.
+  test 'a grouped calculation with conditions on the sort\'s join and the caller\'s' do
+    on_tags = Property.left_joins(:tags).where.not(tags: {id: nil}).select(:id)
+    [
+      [Property.sort(tags: :name).joins(:addresses).where.not(tags: {id: nil}),
+       Property.joins(:addresses).where(id: on_tags)],
+      [Property.sort(tags: :name).joins(:addresses).where.not(tags: {id: nil}).where(addresses: {name: %w[x z w]}),
+       Property.joins(:addresses).where(addresses: {name: %w[x z w]}).where(id: on_tags)],
+      [Property.sort(tags: :name).left_outer_joins(:addresses).where.not(tags: {id: nil}).where.not(addresses: {name: 'y'}),
+       Property.left_outer_joins(:addresses).where.not(addresses: {name: 'y'}).where(id: on_tags)],
+      [Property.sort(tags: :name).joins(:addresses).where.not(tags: {id: nil}).where("addresses.name <> 'z'"),
+       Property.joins(:addresses).where("addresses.name <> 'z'").where(id: on_tags)],
+      [Property.sort(tags: :name).joins(:addresses).where.not(tags: {id: nil}).order(:name).limit(2).offset(1),
+       Property.joins(:addresses).where(id: on_tags).order(:name).limit(2).offset(1)],
+      [Property.joins(:tags).sort(tags: :name).where(tags: {name: %w[Apex Kite Mall]}).where.not(tags_properties: {name: 'Zoo'}),
+       Property.joins(:tags).where(tags: {name: %w[Apex Kite Mall]}).where(id: Property.left_joins(:tags).where.not(tags: {name: 'Zoo'}).select(:id))],
+      [Property.sort(tags: :name).includes(:addresses).where(addresses: {name: %w[x z w]}).where.not(tags: {id: nil}),
+       Property.includes(:addresses).where(addresses: {name: %w[x z w]}).where(id: on_tags)]
+    ].each do |query, plain|
+      CALCULATIONS.each do |name, calculation|
+        result, sqls = queries { calculation.(query.group(:name)) }
+
+        assert_equal calculation.(plain.group(:name)), result, "#{query.to_sql} #{name}"
+        assert_equal 1, sqls.size
+      end
+    end
+
+    sums, sqls = queries { Property.sort(tags: :name).joins(:addresses).where.not(tags: {id: nil}).where(addresses: {name: %w[x z w]}).group(:name).sum(:views) }
+    assert_equal({'a' => 60, 'b' => 10}, sums)
+    assert_equal [<<~SQL.squish], sqls
+      SELECT SUM("properties"."views") AS "sum_views", "properties"."name" AS "properties_name" FROM "properties"
+      INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+      WHERE "addresses"."name" IN ($1, $2, $3) AND "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+        INNER JOIN "addresses" ON "addresses"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE "tags"."id" IS NOT NULL AND "addresses"."name" IN ($4, $5, $6))
+      GROUP BY "properties"."name"
+    SQL
+  end
+
+  test 'async grouped calculations with a condition on the sort\'s join' do
+    query = Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name)
+
+    assert_equal({'a' => 2, 'b' => 1}, query.async_count.value)
+    assert_equal({'a' => 2, 'b' => 1}, query.async_count(:views).value)
+    assert_equal({'a' => 60, 'b' => 10}, query.async_sum(:views).value)
+    assert_equal({'a' => 30, 'b' => 10}, query.async_average(:views).value)
+    assert_equal({'a' => 20, 'b' => 10}, query.async_minimum(:views).value)
+    assert_equal({'a' => 40, 'b' => 10}, query.async_maximum(:views).value)
+  end
+
+  # Conditions that don't need the sort's joins leave the calculation as
+  # Rails computes it without the sort.
+  test 'a grouped calculation with conditions the sort\'s joins aren\'t needed for' do
+    [
+      [Property.sort(tags: :name).where(name: %w[a b]), Property.where(name: %w[a b])],
+      [Property.sort(tags: :name).where.not(id: nil), Property.where.not(id: nil)],
+      [Property.sort(tags: :name).joins(:addresses).where(addresses: {name: %w[x z w]}),
+       Property.joins(:addresses).where(addresses: {name: %w[x z w]})],
+      [Property.sort(tags: :name).joins(:addresses).where("addresses.name <> 'z'"),
+       Property.joins(:addresses).where("addresses.name <> 'z'")],
+      [Property.sort(tags: :name).joins('INNER JOIN addresses a2 ON a2.property_id = properties.id').where.not(a2: {name: 'z'}),
+       Property.joins('INNER JOIN addresses a2 ON a2.property_id = properties.id').where.not(a2: {name: 'z'})],
+      [Property.joins(:tags).sort(tags: :name).where(tags: {name: %w[Apex Kite Mall]}),
+       Property.joins(:tags).where(tags: {name: %w[Apex Kite Mall]})],
+      [Property.sort(addresses: :name).joins(:addresses).where(addresses: {name: %w[x z w]}),
+       Property.joins(:addresses).where(addresses: {name: %w[x z w]})],
+      [Property.sort(addresses: :name).includes(:addresses).where(addresses: {name: %w[x z w]}),
+       Property.includes(:addresses).where(addresses: {name: %w[x z w]})],
+      [Property.sort(tags: :name).eager_load(:tags).where.not(tags: {name: 'Zoo'}),
+       Property.eager_load(:tags).where.not(tags: {name: 'Zoo'})]
+    ].each do |query, plain|
+      CALCULATIONS.each do |name, calculation|
+        expected, expected_sqls = queries { calculation.(plain.group(:name)) }
+        result, sqls = queries { calculation.(query.group(:name)) }
+
+        assert_equal expected, result, "#{query.to_sql} #{name}"
+        assert_equal expected_sqls, sqls, "#{query.to_sql} #{name}"
+      end
+    end
+  end
+
+  # A SQL string condition could be on a table only the sort joins, so
+  # without a join of the caller's it picks the records through the
+  # sort's joins, whatever it refers to.
+  test 'a grouped calculation with a SQL string condition' do
+    counts, sqls = queries { Property.sort(tags: :name).where('properties.views > 15').group(:name).count }
+
+    assert_equal Property.where('properties.views > 15').group(:name).count, counts
+    assert_equal [<<~SQL.squish], sqls
+      SELECT COUNT(*) AS "count_all", "properties"."name" AS "properties_name" FROM "properties"
+      WHERE "properties"."id" IN (SELECT "properties"."id" FROM "properties"
+        LEFT OUTER JOIN "properties_tags" ON "properties_tags"."property_id" = "properties"."id"
+        LEFT OUTER JOIN "tags" ON "tags"."id" = "properties_tags"."tag_id"
+        WHERE (properties.views > 15))
+      GROUP BY "properties"."name"
+    SQL
+  end
+
+  # A caller's order its group doesn't cover raises, as it does without
+  # the sort.
+  test 'a grouped calculation with an order the group doesn\'t cover raises' do
+    assert_raises(ActiveRecord::StatementInvalid) { Property.reorder(:id).group(:name).count }
+    [
+      Property.sort(tags: :name).reorder(:id),
+      Property.sort(addresses: {name: :desc}).reorder(:id),
+      Property.sort(landlord: :name).sort(tags: :name).reorder(:id),
+      Property.sort(addresses: :name, landlord: {name: :desc}).reorder(:id)
+    ].each do |query|
+      assert_raises(ActiveRecord::StatementInvalid) { query.group(:name).count }
     end
   end
 

@@ -518,13 +518,97 @@ module ActiveRecord
       # The sort orders records, which a grouped calculation doesn't return,
       # and with the sort's joins and GROUP BY each group would be counted
       # once per record and associated row, keyed by more columns than
-      # Rails' group_values say. A condition on a table only the sort
-      # joined can't be kept without them, so it raises.
+      # Rails' group_values say.
+      #
+      # A condition that needs the sort's joins (see
+      # #sort_join_condition?) can't be kept without them. Those
+      # conditions pick the records instead: the calculation runs over the
+      # relation's other conditions and the primary keys of the records the
+      # sorted relation loads, selected with the sort's joins and every
+      # condition, without its GROUP BY and order:
+      #
+      #   Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).count
+      #   # => SELECT COUNT(*) AS count_all, properties.name AS properties_name
+      #   #    FROM properties WHERE properties.id IN (SELECT properties.id
+      #   #      FROM properties LEFT OUTER JOIN properties_tags ...
+      #   #      LEFT OUTER JOIN tags ... WHERE tags.id IS NOT NULL)
+      #   #    GROUP BY properties.name
+      #
+      # Each record then counts once, as it loads once, and a join of the
+      # caller's gives its rows as it does without the sort: the conditions
+      # that don't need the sort's joins still filter them.
       def calculate_without_sort(operation, column_name)
         relation = except(:sort_joins, :sort_group)
         relation.order_values = order_values.reject { |order| sort_join_order?(order) }
+
+        if model.primary_key.is_a?(String) && count_needs_sort_joins?
+          tables = sort_join_tables(relation)
+          on_sort_joins, others = where_clause.send(:predicates).partition do |predicate|
+            sort_join_condition?(predicate, tables)
+          end
+
+          unless on_sort_joins.empty?
+            records = except(*SORTED_RECORDS_SKIPS).select(model.primary_key)
+            relation.where_clause = Relation::WhereClause.new(others)
+            relation = relation.where(model.primary_key => records)
+          end
+        end
+
         relation.async! if @async
         relation.calculate(operation, column_name)
+      end
+
+      # What the subquery of the records a grouped calculation runs over
+      # drops: it selects their primary keys, so only its joins and
+      # conditions matter.
+      SORTED_RECORDS_SKIPS = [
+        :select, :distinct, :order, :reordering, :reverse_order, :group,
+        :having, :limit, :offset, :sort_group
+      ].freeze
+
+      # The names the sort's own joins give their tables in the query:
+      # build_joins adds them after every other join, so they're the join
+      # sources the relation has beyond those of +relation+, the same
+      # relation without them. An eager load's joins are only added when
+      # the query is run, and can make the sort's joins aliased, so they're
+      # added here too.
+      def sort_join_tables(relation)
+        join_sources = [self, relation].map do |query|
+          query = query.send(:apply_join_dependency) if query.eager_loading?
+          query.spawn.arel.join_sources
+        end
+        join_sources.first.drop(join_sources.last.size).map do |join|
+          join.left.table_alias || join.left.name
+        end
+      end
+
+      # Whether a condition needs the sort's joins: a condition on a column
+      # (where(tags: {id: nil}), where.not(...)) needs them when its table
+      # is one only the sort joined. Any other condition (a SQL string, an
+      # or) can't be told apart from one on such a table. Without a join of
+      # the caller's, it only picks records, so it's taken as needing them;
+      # with one, it's kept for the caller's join, as Rails keeps it without
+      # the sort.
+      def sort_join_condition?(predicate, tables)
+        predicate = predicate.expr while predicate.is_a?(Arel::Nodes::Not) || predicate.is_a?(Arel::Nodes::Grouping)
+        attribute = if predicate.is_a?(Arel::Nodes::HomogeneousIn)
+          predicate.attribute
+        elsif predicate.respond_to?(:left)
+          predicate.left
+        end
+
+        if attribute.is_a?(Arel::Attributes::Attribute)
+          tables.include?(attribute.relation.table_alias || attribute.relation.name)
+        else
+          !joins_of_caller?
+        end
+      end
+
+      # Whether a join of the caller's (joins, left_outer_joins, an eager
+      # load) or a FROM could give a record more than one row.
+      def joins_of_caller?
+        joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
+          eager_load_values.any? || !from_clause.empty?
       end
 
       # Whether an order is a sort's by an association, which refers to the
@@ -599,10 +683,7 @@ module ActiveRecord
           relation = relation.distinct
         else
           relation = relation.except(:sort_joins)
-          if joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
-              eager_load_values.any? || !from_clause.empty?
-            relation = relation.distinct
-          end
+          relation = relation.distinct if joins_of_caller?
         end
 
         relation.async! if @async

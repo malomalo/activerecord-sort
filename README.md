@@ -151,13 +151,26 @@ Property.sort(tags: :name).where.not(tags: {id: nil}).count
 A calculation you group yourself (`group(:name).count`, `group(:name).sum(:views)`)
 is computed without a collection sort at all, as Rails computes it on the
 relation without the sort: grouped by your columns only, each record counted
-once. A condition on a table only the sort joins can't be kept without the
-sort's join, so it raises:
+once:
 
 ```ruby
 Property.sort(tags: :name).group(:name).count
 # => "SELECT COUNT(*) AS count_all, properties.name AS properties_name
 # => "   FROM properties GROUP BY properties.name"
+```
+
+A condition on a table only the sort joins (or a SQL string condition, which
+could be one, when you haven't joined anything yourself) picks the records
+through the sort's joins instead, so each record is still counted once:
+
+```ruby
+Property.sort(tags: :name).where.not(tags: {id: nil}).group(:name).sum(:views)
+# => "SELECT SUM(properties.views) AS sum_views, properties.name AS properties_name
+# => "   FROM properties WHERE properties.id IN (SELECT properties.id FROM properties
+# => "     LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
+# => "     LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
+# => "     WHERE tags.id IS NOT NULL)
+# => "   GROUP BY properties.name"
 ```
 
 A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your

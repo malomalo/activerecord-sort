@@ -19,9 +19,18 @@
   properties.name`, keyed by `name`, the same as
   `Property.group(:name).count`. The caller's joins, conditions, `having`,
   `order` and `limit` are kept. A condition on a table only the sort joins
-  (`where.not(tags: {id: nil})`, `where("tags.name = ...")`), or a caller's
-  order the caller's group doesn't cover (`reorder(:id)` with
-  `group(:name)`), now raises, as it does on the relation without the sort.
+  (`where.not(tags: {id: nil})`, or a SQL string condition such as
+  `where("tags.name = ...")` when the caller hasn't joined anything) picks
+  the records through the sort's joins, without its `GROUP BY` and order,
+  and each is counted once: `Property.sort(tags: :name).where.not(tags:
+  {id: nil}).group(:name).count` is `SELECT COUNT(*) AS count_all,
+  properties.name AS properties_name FROM properties WHERE properties.id IN
+  (SELECT properties.id FROM properties LEFT OUTER JOIN properties_tags ...
+  LEFT OUTER JOIN tags ... WHERE tags.id IS NOT NULL) GROUP BY
+  properties.name`. The caller's own joins give their rows as they do
+  without the sort, filtered by the conditions on them. A caller's order
+  the caller's group doesn't cover (`reorder(:id)` with `group(:name)`)
+  now raises, as it does on the relation without the sort.
   A caller's group by the primary key counts as the caller's group too:
   `Property.group(:id).sort(tags: :name).count` is now
   `Property.group(:id).count`, a Hash, not the record count.
