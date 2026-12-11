@@ -67,11 +67,17 @@ module ActiveRecord
     #   Property.order(:name).resort(:id)
     #   # => "...ORDER BY properties.id ASC"
     #
+    # It clears out any earlier sort completely: the order, the sort's own
+    # joins, and the GROUP BY a collection sort adds, so
+    # Property.sort(tags: :name).resort(:name) neither joins tags nor
+    # groups. The caller's own joins and group are kept, as neither is the
+    # sort's (see #sort_joins_values and #sort_group_value).
+    #
     # With no ordering, or a blank one, its order is removed, as
     # +reorder(nil)+ does. A +default_order+ (Rails 8.2+) still applies when
     # the relation has no other order, as it does after +reorder(nil)+.
     def resort(*ordering)
-      resource = reorder(nil)
+      resource = reorder(nil).except(:sort_joins, :sort_group)
       ordering.empty? ? resource : resource.sort(*ordering)
     end
 
@@ -124,6 +130,21 @@ module ActiveRecord
     def sort_joins_values=(value)
       assert_modifiable!
       @values[:sort_joins] = value
+    end
+
+    # Whether a collection sort groups the query by the primary key. Like
+    # the sort's joins, that GROUP BY is kept out of group_values, which
+    # holds only the caller's group, and added when the query is built (see
+    # JoinAliases#build_arel), so nothing inspecting a relation's group
+    # mistakes the sort's for the caller's, and #resort clears it with the
+    # sort's joins.
+    def sort_group_value
+      @values.fetch(:sort_group, false)
+    end
+
+    def sort_group_value=(value)
+      assert_modifiable!
+      @values[:sort_group] = value
     end
 
     def sort_for_column(column, options)
@@ -206,26 +227,17 @@ module ActiveRecord
         end
       end
 
-      # The sort's own LEFT OUTER JOIN, added when the query is built.
+      # The sort's own LEFT OUTER JOIN, and for a collection the GROUP BY
+      # the primary key that collapses the joined, fanned-out rows to one
+      # per record, both added when the query is built.
       resource = resource.spawn
       resource.sort_joins_values |= [relation.name]
-      return resource if singular
-
-      # Group by the primary key so the aggregate collapses the joined,
-      # fanned-out rows to one per record. Every such sort adds this, so
-      # only add it once: ActiveRecord < 8.1's group! appends rather than
-      # unioning, which would leave a duplicate [pk, pk] that trips the
-      # count override's group_values check below.
-      # TODO: once Rails <= 8.0 is no longer supported, group! unions on
-      # its own — drop the include? guard and just group(primary_key).
-      primary_key = model.arel_table[model.primary_key]
-      resource = resource.group(primary_key) unless resource.group_values.include?(primary_key)
+      resource.sort_group_value = true unless singular
       resource
     end
 
     # Whether the relation sorts by an association that can join more than
-    # one row per record, the sorts that group by the primary key and
-    # that the aggregate override below keys on.
+    # one row per record, the sorts that group by the primary key.
     def sorted_by_collection?
       sort_joins_values.any? { |name| !sort_join_singular?(reflect_on_association(name)) }
     end
@@ -253,15 +265,32 @@ module ActiveRecord
     # caller's own join may repeat rows. Grouping keeps one row per record,
     # as the DISTINCT would, and lets it be dropped as for a collection sort.
     def groups_singular_sort?
-      distinct_value && sort_joins_values.any? && !sorted_by_collection? && group_values.empty?
+      distinct_value && sort_joins_values.any? && !sort_group_value && group_values.empty?
     end
 
-    # Whether the relation is grouped by the sort's primary key alone (no
-    # group of the caller's own), so each record is one row: a sort by a
-    # collection (alone or with singular associations), which adds that
-    # GROUP BY, or a DISTINCT sort by singular associations only.
+    # Whether the sort groups the query by the primary key when it's built:
+    # a sort by a collection (alone or with singular associations), or a
+    # DISTINCT sort by singular associations only.
+    def sort_groups_by_primary_key?
+      sort_group_value || groups_singular_sort?
+    end
+
+    # Whether the query is grouped by the primary key alone, so each record
+    # is one row: the sort's GROUP BY, with no group of the caller's but
+    # the primary key.
     def grouped_by_sort?
-      (sorted_by_collection? && group_values == [model.arel_table[model.primary_key]]) || groups_singular_sort?
+      sort_groups_by_primary_key? && group_values.all? { |value| primary_key_group?(value) }
+    end
+
+    # Whether a group value is the model's primary key: the attribute, or
+    # its name, bare or qualified with the table's.
+    def primary_key_group?(value)
+      primary_key = model.primary_key
+      if value.is_a?(Arel::Attributes::Attribute)
+        value.relation == model.arel_table && value.name.to_s == primary_key
+      else
+        [primary_key, "#{model.table_name}.#{primary_key}"].include?(value.to_s.delete('"'))
+      end
     end
 
   end
@@ -294,6 +323,20 @@ module ActiveRecord
     end
 
     module JoinAliases
+      # ActiveRecord < 8.1's update_all and delete_all group the statement's
+      # subquery by group_values rather than by the built query's GROUP BY,
+      # so the sort's is handed to them there.
+      # TODO: drop once Rails <= 8.0 is no longer supported.
+      if ActiveRecord.version < Gem::Version.new('8.1')
+        def update_all(updates)
+          sort_group_value ? except(:sort_group).group(model.arel_table[model.primary_key]).update_all(updates) : super
+        end
+
+        def delete_all
+          sort_group_value ? except(:sort_group).group(model.arel_table[model.primary_key]).delete_all : super
+        end
+      end
+
       private
 
       # Builds the query, recording the sort's join dependencies as
@@ -301,12 +344,17 @@ module ActiveRecord
       # ORDER BY at the table its association was joined as. The orders are
       # rebuilt rather than modified: order nodes are shared with every
       # relation chained from this one, and those can join differently.
+      #
+      # The sort's GROUP BY the primary key is added here, after the
+      # caller's group, unless the caller already groups by it.
       def build_arel(...)
-        return super if order_values.empty?
+        return super if order_values.empty? && !sort_group_value
 
         @sort_join_dependencies = []
         arel = super
-        arel.group(model.arel_table[model.primary_key]) if groups_singular_sort?
+        if sort_groups_by_primary_key? && group_values.none? { |value| primary_key_group?(value) }
+          arel.group(model.arel_table[model.primary_key])
+        end
         arel.ast.orders.map! { |order| resolve_sort_joins(order, @sort_join_dependencies) }
         # Only a plain DISTINCT: distinct(false) clears whatever quantifier
         # is set, including a DISTINCT ON, which isn't redundant.
@@ -370,7 +418,7 @@ module ActiveRecord
           # caller's own group, or a DISTINCT singular sort — PostgreSQL only
           # accepts it aggregated, and its one row per record makes MIN and
           # MAX the column itself.
-          if node.expr.is_a?(JoinedAttribute) && (!group_values.empty? || groups_singular_sort?)
+          if node.expr.is_a?(JoinedAttribute) && (!group_values.empty? || sort_groups_by_primary_key?)
             expr = node.is_a?(Arel::Nodes::Descending) ? expr.maximum : expr.minimum
           end
           rebuild_sort_node(node, :expr, expr)
@@ -431,8 +479,20 @@ module ActiveRecord
       # A sort by only singular associations neither groups nor fans out,
       # so Rails' own calculations already give the answer they would
       # without the sort.
+      #
+      # A plain count (count, count(:all), async_count) doesn't need the
+      # override either: how many records a relation has doesn't depend on
+      # their order, so it's counted without the sort (see
+      # #count_without_sort).
+      #
+      # A calculation grouped by the caller (group(:name).count) is computed
+      # without a collection sort at all (see #calculate_without_sort).
       def calculate(operation, column_name)
-        if sort_calculation_override?(operation, column_name)
+        if sort_group_value && !group_values.empty?
+          calculate_without_sort(operation, column_name)
+        elsif count_without_sort?(operation, column_name)
+          count_without_sort
+        elsif sort_calculation_override?(operation, column_name)
           relation = model.unscoped.where(model.primary_key => except(:select).select(model.primary_key))
           # A DISTINCT applies to the calculated column (count(:col),
           # sum, average), not only to the records, so it carries over.
@@ -445,6 +505,124 @@ module ActiveRecord
       end
 
       private
+
+      # A calculation grouped by the caller on a relation sorted by a
+      # collection is the same calculation without the sort: its joins, its
+      # GROUP BY and its order are dropped, and Rails calculates the rest,
+      # the caller's joins, conditions, group, having, order and limit:
+      #
+      #   Property.sort(tags: :name).group(:name).count
+      #   # => SELECT COUNT(*) AS count_all, properties.name AS properties_name
+      #   #    FROM properties GROUP BY properties.name
+      #
+      # The sort orders records, which a grouped calculation doesn't return,
+      # and with the sort's joins and GROUP BY each group would be counted
+      # once per record and associated row, keyed by more columns than
+      # Rails' group_values say. A condition on a table only the sort
+      # joined can't be kept without them, so it raises.
+      def calculate_without_sort(operation, column_name)
+        relation = except(:sort_joins, :sort_group)
+        relation.order_values = order_values.reject { |order| sort_join_order?(order) }
+        relation.async! if @async
+        relation.calculate(operation, column_name)
+      end
+
+      # Whether an order is a sort's by an association, which refers to the
+      # sort's join (see JoinedAttribute).
+      def sort_join_order?(node)
+        case node
+        when JoinedAttribute then true
+        when Arel::Attributes::Relation then sort_join_order?(node.relation)
+        when Arel::Nodes::Unary then sort_join_order?(node.expr)
+        when Arel::Nodes::Function then node.expressions.any? { |expression| sort_join_order?(expression) }
+        else false
+        end
+      end
+
+      # The relation values a count without the sort knows how to keep.
+      # A relation with any other (a having, a lock, a DISTINCT ON, or one
+      # this gem doesn't know about) is counted through the override, as
+      # before.
+      COUNT_WITHOUT_SORT_VALUES = [
+        :where, :from, :joins, :left_outer_joins, :includes, :eager_load,
+        :preload, :references, :with, :with_recursive, :limit, :offset,
+        :select, :distinct, :order, :reordering, :reverse_order, :group,
+        :sort_joins, :sort_group, :extending, :unscope, :readonly, :strict_loading,
+        :create_with, :skip_query_cache, :annotate, :optimizer_hints
+      ].freeze
+
+      # The values a count without the sort drops: the sort's ORDER BY and
+      # GROUP BY, and the select list and DISTINCT, as the count picks
+      # its own (the override counted the primary keys too).
+      COUNT_WITHOUT_SORT_SKIPS = [:select, :distinct, :order, :reordering, :reverse_order, :group, :sort_group].freeze
+
+      # Whether a count goes through #count_without_sort: a count of the
+      # records (not count(:col)) on a relation sorted by a collection and
+      # grouped only by the sort.
+      def count_without_sort?(operation, column_name)
+        operation.to_s == 'count' && (column_name.nil? || column_name.to_s == 'all') &&
+          model.primary_key.is_a?(String) && sort_group_value && group_values.empty? &&
+          @values.all? { |key, value| COUNT_WITHOUT_SORT_VALUES.include?(key) || value.blank? }
+      end
+
+      # A relation sort never adds or removes records: its joins are LEFT
+      # OUTER JOINs, and a collection sort's GROUP BY only collapses the
+      # rows they, or a join of the caller's, fan out, so each record loads
+      # once. A count of the records is therefore the count of the
+      # relation's distinct primary keys without the sort's joins, GROUP BY
+      # and ORDER BY:
+      #
+      #   Property.sort(tags: :name).count
+      #   # => SELECT COUNT(*) FROM properties
+      #
+      #   Property.joins(:addresses).sort(tags: :name).count
+      #   # => SELECT COUNT(DISTINCT properties.id) FROM properties
+      #   #      INNER JOIN addresses ON addresses.property_id = properties.id
+      #
+      # A page has as many records as its window of the records, whatever
+      # their order, so it's counted without the order too:
+      # SELECT COUNT(*) FROM (SELECT 1 ... LIMIT n OFFSET m), or, over
+      # distinct records, SELECT COUNT(count_column) FROM (SELECT DISTINCT
+      # properties.id AS count_column ... LIMIT n OFFSET m).
+      #
+      # The primary keys are counted DISTINCT when anything else could
+      # repeat a record's row: a join of the caller's (joins,
+      # left_outer_joins, an eager load) or a FROM.
+      #
+      # The sort's joins are only dropped when nothing else could refer to
+      # them (see #count_needs_sort_joins?). Otherwise they're kept, without
+      # the GROUP BY and ORDER BY, and the primary keys counted DISTINCT.
+      def count_without_sort
+        relation = except(*COUNT_WITHOUT_SORT_SKIPS)
+
+        if count_needs_sort_joins?
+          relation = relation.distinct
+        else
+          relation = relation.except(:sort_joins)
+          if joins_values.any? || left_outer_joins_values.any? || includes_values.any? ||
+              eager_load_values.any? || !from_clause.empty?
+            relation = relation.distinct
+          end
+        end
+
+        relation.async! if @async
+        relation.calculate(:count, relation.distinct_value ? model.primary_key : :all)
+      end
+
+      # Whether a count without the sort keeps the sort's joins: unless
+      # every condition is plainly on the model's own table (a column of it
+      # on the left, as in where(name: ...) or a semi-join
+      # where(id: subquery)), and every join of the caller's is an
+      # association, a condition or join might refer to a table only the
+      # sort joins (where.not(tags: {id: nil}), where('tags.name = ...')).
+      def count_needs_sort_joins?
+        (joins_values + left_outer_joins_values).any? { |join| !join.is_a?(Symbol) && !join.is_a?(Hash) } ||
+          where_clause.send(:predicates).any? do |predicate|
+            predicate = predicate.expr while predicate.is_a?(Arel::Nodes::Not) || predicate.is_a?(Arel::Nodes::Grouping)
+            !(predicate.respond_to?(:left) && predicate.left.is_a?(Arel::Attributes::Attribute) &&
+              predicate.left.relation == model.arel_table)
+          end
+      end
 
       # Whether a calculation goes through the override above rather than
       # Rails' own.
@@ -462,7 +640,7 @@ module ActiveRecord
       # (or, for count(:col) on a page, aren't valid SQL). Those use the
       # override when the relation is DISTINCT or paged.
       def sort_calculation_override?(operation, column_name)
-        return grouped_by_sort? if sorted_by_collection?
+        return sort_group_value if sorted_by_collection?
         return false unless sort_joins_values.any? && group_values.empty?
         return false if operation.to_s == 'count' && (column_name.nil? || column_name.to_s == 'all')
 
@@ -480,6 +658,7 @@ module ActiveRecord
         super
         if other.model == relation.model && !other.sort_joins_values.empty?
           relation.sort_joins_values |= other.sort_joins_values
+          relation.sort_group_value = true if other.sort_group_value
         end
         relation
       end

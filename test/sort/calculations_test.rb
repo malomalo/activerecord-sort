@@ -177,7 +177,6 @@ class CalculationsSortTest < ActiveSupport::TestCase
     query = Property.sort(addresses: :id)
 
     {
-      [:async_count]           => [3, 'COUNT(*)'],
       [:async_count, :views]   => [3, 'COUNT("properties"."views")'],
       [:async_sum, :views]     => [60, 'SUM("properties"."views")'],
       [:async_average, :views] => [20, 'AVG("properties"."views")'],
@@ -199,6 +198,18 @@ class CalculationsSortTest < ActiveSupport::TestCase
         ORDER BY MIN("addresses"."id") ASC)
       SQL
     end
+  end
+
+  # A count of the records is computed without the sort (see count_test.rb).
+  test '::sort(:has_many_relationship => :column).async_count returns a promise of the count without the sort' do
+    promise = nil
+    queries = select_alls { promise = Property.sort(addresses: :id).async_count }
+
+    assert promise.is_a?(ActiveRecord::Promise)
+    assert_equal 3, promise.value
+    assert_equal 1, queries.size
+    assert_equal true, queries[0][1]
+    assert_sql('SELECT COUNT(*) FROM "properties"', queries[0][0])
   end
 
   test '::sort(:has_many_relationship => :column).limit(...) async calculations aggregate over the limited records' do

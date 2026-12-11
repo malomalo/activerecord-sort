@@ -99,7 +99,9 @@ Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 
 The sort adds its join itself when the query is built, so it isn't listed in
 the relation's `joins_values` or `left_outer_joins_values`, which keep only the
-joins you asked for. If you join the same association yourself, the sort still
+joins you asked for. The same goes for its `GROUP BY`, which isn't listed in
+`group_values` (`sort_group_value` says whether the sort adds it); if you group
+by the primary key yourself, the query groups by it once. If you join the same association yourself, the sort still
 uses a join of its own, aliased, and ranks each record by all of its associated
 rows; your join only decides which records are returned:
 
@@ -117,6 +119,46 @@ A relation sort is order-only — it never adds or removes records — so
 aggregates on a sorted relation (`count`, `sum`, `average`, `minimum`,
 `maximum`) are computed over the records themselves, not the sort's
 grouped and joined rows.
+
+`count` (and `count(:all)`, `async_count`) doesn't need the sort at all, so
+it's counted without the sort's joins, `GROUP BY` and `ORDER BY`. The sorted
+relation loads each record once, so if you join something that can repeat a
+record, the count is of distinct records:
+
+```ruby
+Property.sort(tags: :name).count
+# => "SELECT COUNT(*) FROM properties"
+
+Property.joins(:addresses).sort(tags: :name).count
+# => "SELECT COUNT(DISTINCT properties.id) FROM properties
+# => "   INNER JOIN addresses ON addresses.property_id = properties.id"
+```
+
+The sort's joins are dropped only when every condition is on a column of the
+model's own table (`where(name: ...)`, or `where(id: subquery)`) and every
+join of yours is an association. Otherwise (`where.not(tags: {id: nil})`, a
+SQL string condition or join, an `or`) the count keeps the sort's joins and
+counts distinct records:
+
+```ruby
+Property.sort(tags: :name).where.not(tags: {id: nil}).count
+# => "SELECT COUNT(DISTINCT properties.id) FROM properties
+# => "   LEFT OUTER JOIN properties_tags ON properties_tags.property_id = properties.id
+# => "   LEFT OUTER JOIN tags ON tags.id = properties_tags.tag_id
+# => "   WHERE tags.id IS NOT NULL"
+```
+
+A calculation you group yourself (`group(:name).count`, `group(:name).sum(:views)`)
+is computed without a collection sort at all, as Rails computes it on the
+relation without the sort: grouped by your columns only, each record counted
+once. A condition on a table only the sort joins can't be kept without the
+sort's join, so it raises:
+
+```ruby
+Property.sort(tags: :name).group(:name).count
+# => "SELECT COUNT(*) AS count_all, properties.name AS properties_name
+# => "   FROM properties GROUP BY properties.name"
+```
 
 A `belongs_to` sort doesn't group, so it doesn't collapse rows a join of your
 own multiplies: `Property.joins(:addresses).sort(landlord: :name)` returns a
@@ -187,6 +229,15 @@ property.addresses.resort(:id)   # has_many :addresses, -> { order(:name) }
 # => "...ORDER BY addresses.id ASC"
 
 Property.order(:name).resort(nil) # => relation, with no ORDER BY
+```
+
+`#resort` clears out an earlier sort completely: its joins and the `GROUP BY`
+a collection sort adds go with its order. The relation's own joins and group
+stay:
+
+```ruby
+Property.sort(tags: :name).resort(:name).to_sql
+# => "SELECT properties.* FROM properties ORDER BY properties.name ASC"
 ```
 
 With no ordering, `#resort` removes the order the way `reorder(nil)` does, so a
