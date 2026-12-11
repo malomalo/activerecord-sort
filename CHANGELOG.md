@@ -59,6 +59,31 @@
   `Property.group(:id).sort(tags: :name).count` is now
   `Property.group(:id).count`, a Hash, not the record count.
 
+### Added
+
+- Sorting through more than one association (#15). A key under an
+  association that names an association of that association's model,
+  rather than a column, sorts through it, to any depth, and columns and
+  associations can sit side by side at any level:
+  `Account.sort(property: {name: :asc, landlord: {id: :desc}})` joins
+  `properties`, then the property's `landlord`, and orders by
+  `properties.name` and the landlord's `id`. Each step gets the sort's own
+  `LEFT OUTER JOIN`, aliased `sort_<table>` like a single association's
+  (numbered when the query joins the table again, by another path or
+  another sort: `sort_landlords_2`), and the path is recorded in
+  `sort_joins_values` as a nested Hash (`{property: :landlord}`). The whole
+  path decides the grouping: a path of `belongs_to` steps orders by the
+  column itself, without a `GROUP BY`; a `has_many`, `has_and_belongs_to_many`
+  or `has_one` anywhere in it groups by the primary key and orders by
+  `MIN`/`MAX` over every row the path reaches, and counts as a collection
+  sort for calculations and `DISTINCT`: `count` drops its joins,
+  `GROUP BY` and order, a calculation grouped by the caller is computed
+  without it, and `resort` clears it. A key that is neither a column nor
+  an association raises `ActiveRecord::Sort::InvalidSort` naming the model
+  and the key (`Unknown column or association nope on Landlord`), at any
+  depth, including one level deep, where it used to be
+  `Unknown column nope`.
+
 ### Changed
 
 - A collection sort's `GROUP BY` the primary key is no longer added to

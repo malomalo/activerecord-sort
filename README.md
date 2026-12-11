@@ -97,6 +97,35 @@ Property.sort(tags: :name).to_sql # has_and_belongs_to_many
 # => "   ORDER BY MIN(sort_tags.name) ASC"
 ```
 
+A key under an association that is an association of that association's model,
+rather than a column, sorts through it, joining each step, to any depth. Every
+table on the path is the sort's own, aliased `sort_<table>` (see below). Columns
+and associations can be mixed at any level:
+
+```ruby
+Account.sort(property: {name: :asc, landlord: {id: :desc}}).to_sql
+# => "SELECT accounts.* FROM accounts
+# => "   LEFT OUTER JOIN properties sort_properties ON sort_properties.id = accounts.property_id
+# => "   LEFT OUTER JOIN landlords sort_landlords ON sort_landlords.id = sort_properties.landlord_id
+# => "   ORDER BY sort_properties.name ASC, sort_landlords.id DESC"
+```
+
+The whole path decides the grouping. If every step is a `belongs_to` (as
+above), the path gives each record at most one row and is ordered by the column
+itself. If any step can join several rows (a `has_many`,
+`has_and_belongs_to_many` or `has_one`, wherever it is in the path), the sort
+groups by the primary key and orders by `MIN`/`MAX` over every row the path
+reaches, as for a single collection:
+
+```ruby
+Account.sort(property: {addresses: :name}).to_sql
+# => "SELECT accounts.* FROM accounts
+# => "   LEFT OUTER JOIN properties sort_properties ON sort_properties.id = accounts.property_id
+# => "   LEFT OUTER JOIN addresses sort_addresses ON sort_addresses.property_id = sort_properties.id
+# => "   GROUP BY accounts.id
+# => "   ORDER BY MIN(sort_addresses.name) ASC"
+```
+
 ### The sort's joins are its own
 
 A sort only orders. The tables it joins are aliased `sort_<table>` (numbered,
